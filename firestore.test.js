@@ -26,18 +26,18 @@ function baseRidePayload(riderId = RIDER_UID) {
     riderId,
     riderName: "Alice Rider",
     status: "OPEN",
-    pickupName: "Central Station",
-    pickupLat: 37.7765,
-    pickupLng: -122.4172,
-    pickupGeohash: "9q8yyk",
-    dropoffName: "Harbor Market",
-    dropoffLat: 37.7955,
-    dropoffLng: -122.3937,
-    distanceKm: 3.1,
-    etaMinutes: 11,
-    suggestedFare: 12.0,
-    riderOfferFare: 10.0,
-    note: "Outside main arch",
+    pickupName: "El-Mostakbal Center",
+    pickupLat: 30.1656,
+    pickupLng: 31.5511,
+    pickupGeohash: "stq7tg",
+    dropoffName: "El Shorouk Center",
+    dropoffLat: 30.1445,
+    dropoffLng: 31.6399,
+    distanceKm: 9.8,
+    etaMinutes: 18,
+    suggestedFare: 45.0,
+    riderOfferFare: 40.0,
+    note: "Outside main gate",
     createdAt: ts,
     updatedAt: ts,
   };
@@ -177,9 +177,9 @@ test("Active driver beacons follow geohash query alignment and ownership", async
     bobDb.collection("active_drivers").doc(DRIVER_UID).set({
       driverId: DRIVER_UID,
       online: true,
-      geohash6: "9q8yyk",
-      lat: 37.775,
-      lng: -122.418,
+      geohash6: "stq7tg",
+      lat: 30.1656,
+      lng: 31.5511,
       bearing: 90,
       driverName: "Bob Driver",
       vehicleSummary: "Black Camry",
@@ -193,7 +193,7 @@ test("Active driver beacons follow geohash query alignment and ownership", async
     aliceDb
       .collection("active_drivers")
       .where("online", "==", true)
-      .where("geohash6", "in", ["9q8yyk", "9q8yym"])
+      .where("geohash6", "in", ["stq7tg", "stq7tu"])
       .get()
   );
 
@@ -225,7 +225,7 @@ test("Full ride lifecycle: OPEN -> OFFER -> MATCHED -> ARRIVED -> IN_PROGRESS ->
     bobDb
       .collection("rides")
       .where("status", "==", "OPEN")
-      .where("pickupGeohash", "in", ["9q8yyk", "9q8yym"])
+      .where("pickupGeohash", "in", ["stq7tg", "stq7tu"])
       .get()
   );
 
@@ -276,8 +276,8 @@ test("Full ride lifecycle: OPEN -> OFFER -> MATCHED -> ARRIVED -> IN_PROGRESS ->
       vehiclePlate: "EMB-408",
       acceptedOfferId: "offer_bob",
       agreedFare: 11.5,
-      driverLat: 37.775,
-      driverLng: -122.418,
+      driverLat: 30.1656,
+      driverLng: 31.5511,
       driverBearing: 45,
       updatedAt: pastDate(1200),
     })
@@ -358,8 +358,8 @@ test("Full ride lifecycle: OPEN -> OFFER -> MATCHED -> ARRIVED -> IN_PROGRESS ->
   await assertSucceeds(
     bobDb.collection("rides").doc("ride_1").update({
       status: "ARRIVED",
-      driverLat: 37.7764,
-      driverLng: -122.4173,
+      driverLat: 30.1655,
+      driverLng: 31.5512,
       driverBearing: 120,
       updatedAt: pastDate(800),
     })
@@ -368,8 +368,8 @@ test("Full ride lifecycle: OPEN -> OFFER -> MATCHED -> ARRIVED -> IN_PROGRESS ->
   await assertSucceeds(
     bobDb.collection("rides").doc("ride_1").update({
       status: "IN_PROGRESS",
-      driverLat: 37.782,
-      driverLng: -122.409,
+      driverLat: 30.1552,
+      driverLng: 31.6310,
       updatedAt: pastDate(700),
     })
   );
@@ -377,8 +377,8 @@ test("Full ride lifecycle: OPEN -> OFFER -> MATCHED -> ARRIVED -> IN_PROGRESS ->
   await assertSucceeds(
     bobDb.collection("rides").doc("ride_1").update({
       status: "COMPLETED",
-      driverLat: 37.7955,
-      driverLng: -122.3937,
+      driverLat: 30.1445,
+      driverLng: 31.6399,
       updatedAt: pastDate(600),
     })
   );
@@ -497,8 +497,8 @@ test("First captain atomic accept prevents double-assignment; riderIsComing and 
       vehicleSummary: "Red Honda",
       vehiclePlate: "MTO-77",
       agreedFare: ride.riderOfferFare,
-      driverLat: 37.775,
-      driverLng: -122.418,
+      driverLat: 30.1656,
+      driverLng: 31.5511,
       driverBearing: 45,
       updatedAt: pastDate(900),
     })
@@ -513,8 +513,8 @@ test("First captain atomic accept prevents double-assignment; riderIsComing and 
       vehicleSummary: "Blue Car",
       vehiclePlate: "STEAL-1",
       agreedFare: ride.riderOfferFare,
-      driverLat: 37.775,
-      driverLng: -122.418,
+      driverLat: 30.1656,
+      driverLng: 31.5511,
       driverBearing: 45,
       updatedAt: pastDate(800),
     })
@@ -768,3 +768,213 @@ test("Pricing maxFare/motoMaxFare and 15-character single-use recovery codes are
   // Admin can revoke/delete codes
   await assertSucceeds(adminDb.collection("recovery_codes").doc(code).delete());
 });
+
+test("Rides outside El-Mostakbal, El Shorouk, and Obour service area are blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+
+  // Pickup outside zone (Downtown Cairo)
+  const badPickup = {
+    ...baseRidePayload(),
+    pickupName: "Tahrir Square",
+    pickupLat: 30.0444,
+    pickupLng: 31.2357,
+    pickupGeohash: "stq4yv",
+  };
+  await assertFails(aliceDb.collection("rides").doc("ride_bad_pickup").set(badPickup));
+
+  // Drop-off outside zone (Fifth Settlement)
+  const badDropoff = {
+    ...baseRidePayload(),
+    dropoffName: "Fifth Settlement",
+    dropoffLat: 30.0258,
+    dropoffLng: 31.4748,
+  };
+  await assertFails(aliceDb.collection("rides").doc("ride_bad_dropoff").set(badDropoff));
+
+  // Valid ride inside El-Mostakbal -> Obour succeeds
+  const validRide = {
+    ...baseRidePayload(),
+    dropoffName: "Obour Center",
+    dropoffLat: 30.2283,
+    dropoffLng: 31.4750,
+  };
+  await assertSucceeds(aliceDb.collection("rides").doc("ride_in_zone").set(validRide));
+});
+
+test("Wallet/vehicle photo, paymentMethod, offer timer & re-bid, and cancel reasons work securely", async () => {
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const driverDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+
+  // Captain profile with walletNumber & vehiclePhotoData succeeds
+  await assertSucceeds(
+    driverDb.collection("users").doc(DRIVER_UID).set({
+      userId: DRIVER_UID,
+      displayName: "Captain Karim",
+      preferredRole: "DRIVER",
+      vehicleType: "CAR",
+      vehicleMakeModel: "Nissan Sunny",
+      vehicleColor: "Silver",
+      vehiclePlate: "ABC 1234",
+      walletNumber: "01012345678",
+      vehiclePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      ratingAvg: 4.8,
+      ratingCount: 10,
+      totalTrips: 25,
+      cancellationCount: 0,
+      verificationStatus: "PENDING_REVIEW",
+      docsUploadedCount: 5,
+      hasRiderAccount: false,
+      hasCaptainAccount: true,
+      bannedUntilMillis: 0,
+      accountDisabled: false,
+      subscriptionActiveUntilMillis: 0,
+      createdAt: pastDate(200),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Ride with INSTAPAY paymentMethod succeeds
+  const rideId = "ride_new_features";
+  await assertSucceeds(
+    riderDb.collection("rides").doc(rideId).set({
+      ...baseRidePayload(),
+      paymentMethod: "INSTAPAY",
+    })
+  );
+
+  // Driver submits offer with full details & 30s expiry
+  const offerRef = driverDb.collection("rides").doc(rideId).collection("offers").doc(DRIVER_UID);
+  const expiresAt = Date.now() + 30000;
+  await assertSucceeds(
+    offerRef.set({
+      rideId,
+      riderId: RIDER_UID,
+      driverId: DRIVER_UID,
+      driverName: "Captain Karim",
+      driverPhone: "01012345678",
+      driverWalletNumber: "01012345678",
+      vehicleType: "CAR",
+      vehicleSummary: "Silver Nissan Sunny",
+      vehicleColor: "Silver",
+      vehiclePlate: "ABC 1234",
+      vehiclePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      driverRating: 4.8,
+      driverRatingCount: 10,
+      driverTripsCount: 25,
+      offerPrice: 65,
+      etaMinutes: 6,
+      distanceToPickupKm: 1.8,
+      expiresAtMillis: expiresAt,
+      status: "PENDING",
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Rider declines offer
+  await assertSucceeds(
+    riderDb.collection("rides").doc(rideId).collection("offers").doc(DRIVER_UID).update({
+      status: "DECLINED",
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Captain can re-send a fresh offer after decline while ride is OPEN
+  await assertSucceeds(
+    offerRef.update({
+      offerPrice: 55,
+      expiresAtMillis: Date.now() + 30000,
+      status: "PENDING",
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Rider cancels ride with account name & reason
+  await assertSucceeds(
+    riderDb.collection("rides").doc(rideId).update({
+      status: "CANCELLED",
+      cancelReason: "Changed my mind",
+      cancelledByName: "Alice Rider",
+      cancelledByRole: "RIDER",
+      cancelledById: RIDER_UID,
+      updatedAt: pastDate(5),
+    })
+  );
+
+  // Captain increments own cancellationCount monotonically (+1)
+  await assertSucceeds(
+    driverDb.collection("users").doc(DRIVER_UID).update({
+      cancellationCount: 1,
+      updatedAt: pastDate(5),
+    })
+  );
+
+  // Spoofing another user's cancelledById is denied
+  const rideId2 = "ride_cancel_spoof";
+  await assertSucceeds(riderDb.collection("rides").doc(rideId2).set(baseRidePayload()));
+  await assertFails(
+    riderDb.collection("rides").doc(rideId2).update({
+      status: "CANCELLED",
+      cancelReason: "Spoof",
+      cancelledByName: "Someone",
+      cancelledByRole: "RIDER",
+      cancelledById: DRIVER_UID,
+      updatedAt: pastDate(5),
+    })
+  );
+});
+
+test("Password reset requests enforce user isolation and Admin-only fulfillment", async () => {
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const reqRef = riderDb.collection("password_reset_requests").doc("req_rider_1");
+  await assertSucceeds(
+    reqRef.set({
+      userId: RIDER_UID,
+      userName: "Alice Rider",
+      contact: "01011112222",
+      status: "PENDING",
+      createdAt: pastDate(100),
+    })
+  );
+
+  // Spoofed userId or pre-fulfilled status denied
+  await assertFails(
+    riderDb.collection("password_reset_requests").doc("req_spoof").set({
+      userId: DRIVER_UID,
+      userName: "Spoofer",
+      contact: "01011112222",
+      status: "PENDING",
+      createdAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    riderDb.collection("password_reset_requests").doc("req_fulfilled").set({
+      userId: RIDER_UID,
+      userName: "Alice Rider",
+      contact: "01011112222",
+      status: "FULFILLED",
+      createdAt: pastDate(100),
+    })
+  );
+
+  // Owner reads own, stranger cannot read or list
+  await assertSucceeds(reqRef.get());
+  await assertFails(strangerDb.collection("password_reset_requests").doc("req_rider_1").get());
+  await assertFails(strangerDb.collection("password_reset_requests").get());
+
+  // Non-admin cannot fulfill own request
+  await assertFails(reqRef.update({ status: "FULFILLED" }));
+
+  // Admin can list and mark fulfilled
+  await assertSucceeds(adminDb.collection("password_reset_requests").get());
+  await assertSucceeds(
+    adminDb.collection("password_reset_requests").doc("req_rider_1").update({ status: "FULFILLED" })
+  );
+});
+

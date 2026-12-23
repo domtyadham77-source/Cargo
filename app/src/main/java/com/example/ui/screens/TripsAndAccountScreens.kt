@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,9 +58,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import com.example.R
+import com.example.data.ADMIN_SUPPORT_PHONE
 import com.example.data.CaptainDocSlot
 import com.example.data.CaptainDocsStore
 import com.example.data.CaptainDocsSummary
@@ -68,13 +90,17 @@ import com.example.data.RideStatus
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.VehicleType
+import com.example.geo.CityPlace
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CaptainDocumentsSection
 import com.example.ui.components.EmberOutlinedButton
 import com.example.ui.components.EmberPrimaryButton
+import com.example.ui.components.PaymentMethodBadge
 import com.example.ui.components.RatingInline
 import com.example.ui.components.RouteSummaryBlock
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VehiclePhotoThumb
+import kotlinx.coroutines.launch
 import com.example.ui.i18n.LanguageToggleButton
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -97,6 +123,7 @@ fun TripsHistoryScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val isAr = LocalAppLanguage.current.isRtl
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -197,6 +224,21 @@ fun TripsHistoryScreen(
                                 distanceKm = ride.distanceKm,
                                 etaMinutes = ride.etaMinutes.toInt()
                             )
+                            PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
+                            if (ride.statusEnum == RideStatus.CANCELLED && ride.cancelReason.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SignalRedContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isAr) "سبب الإلغاء: ${ride.cancelReason}" else "Cancelled: ${ride.cancelReason}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SignalRed,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -215,21 +257,36 @@ fun AccountScreen(
     captainDocs: CaptainDocsSummary,
     onCaptainDocsChanged: (CaptainDocsSummary) -> Unit,
     onRequestLocation: () -> Unit,
-    onSaveVehicle: (displayName: String, mobileNumber: String, makeModel: String, color: String, plate: String, vehicleType: VehicleType) -> Unit,
+    onSaveVehicle: (displayName: String, mobileNumber: String, makeModel: String, color: String, plate: String, vehicleType: VehicleType, walletNumber: String, vehiclePhotoData: String) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     activeRole: UserRole = profile.roleEnum,
     isAdmin: Boolean = false,
+    homePlace: CityPlace? = null,
+    workPlace: CityPlace? = null,
+    placeSearchResults: List<CityPlace> = emptyList(),
+    isSearchingPlaces: Boolean = false,
+    onSearchPlaces: (String) -> Unit = {},
+    onClearPlaceSearch: () -> Unit = {},
+    onSaveHomePlace: (CityPlace) -> Unit = {},
+    onSaveWorkPlace: (CityPlace) -> Unit = {},
     onOpenAdmin: () -> Unit = {},
     onSwitchRole: (UserRole) -> Unit = {},
     onCreateRiderAccount: () -> Unit = {},
-    onSubmitCaptainUpgrade: (VehicleType, String, String, String) -> Unit = { _, _, _, _ -> },
+    onSubmitCaptainUpgrade: (VehicleType, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
     onToggleLanguage: () -> Unit = {},
     hasNotificationPermission: Boolean = true,
     onRequestNotifications: () -> Unit = {},
     currencyLabel: String = "EGP",
-    monthlySubscriptionFee: Double = 100.0
+    monthlySubscriptionFee: Double = 100.0,
+    hasPasswordProvider: Boolean = false,
+    onRequestPasswordResetCode: (contact: String, onResult: (Result<String>) -> Unit) -> Unit = { _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    onChangePasswordWithOld: (oldPassword: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    onResetPasswordWithCode: (code: String, contact: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    onSendPasswordResetEmail: (onResult: (Result<String>) -> Unit) -> Unit = { cb -> cb(Result.failure(IllegalStateException("Unavailable"))) }
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val appLanguage = LocalAppLanguage.current
     val isAr = appLanguage.isRtl
     val strings = LocalAppStrings.current
@@ -246,8 +303,24 @@ fun AccountScreen(
     var plateInput by remember(profile.vehiclePlate, profile.captainAccountEnabled) {
         mutableStateOf(if (profile.captainAccountEnabled) profile.vehiclePlate else "")
     }
+    var walletInput by remember(profile.walletNumber) { mutableStateOf(profile.walletNumber) }
+    var vehiclePhotoData by remember(profile.vehiclePhotoData) { mutableStateOf(profile.vehiclePhotoData) }
+    var editingSavedPlace by remember { mutableStateOf<String?>(null) } // "HOME" or "WORK"
     var showCaptainUpgradeForm by remember(profile.captainAccountEnabled) { mutableStateOf(false) }
     var upgradeError by remember { mutableStateOf<String?>(null) }
+
+    val vehiclePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                docsStore.encodeVehiclePhotoFromUri(context, uri)
+                    .onSuccess { encoded ->
+                        if (encoded.isNotBlank()) vehiclePhotoData = encoded
+                    }
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -698,6 +771,97 @@ fun AccountScreen(
             }
         }
 
+        // Saved Places (Home / Work) Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = CoalCard,
+            border = BorderStroke(1.dp, CoalBorder),
+            modifier = Modifier.fillMaxWidth().testTag("account_saved_places_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (isAr) "الأماكن المحفوظة (البيت والشغل)" else "Saved Places (Home & Work)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CoalVoid,
+                        border = BorderStroke(1.dp, if (homePlace != null) EmberOrange.copy(alpha = 0.55f) else CoalBorder),
+                        onClick = { editingSavedPlace = "HOME" },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 58.dp)
+                            .testTag("account_edit_home_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Home, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(20.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isAr) "البيت" else "Home",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = homePlace?.name ?: (if (isAr) "اضغط للتحديد" else "Tap to set"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CoalVoid,
+                        border = BorderStroke(1.dp, if (workPlace != null) SignalGreen.copy(alpha = 0.55f) else CoalBorder),
+                        onClick = { editingSavedPlace = "WORK" },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 58.dp)
+                            .testTag("account_edit_work_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Work, contentDescription = null, tint = SignalGreen, modifier = Modifier.size(20.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isAr) "الشغل" else "Work",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = workPlace?.name ?: (if (isAr) "اضغط للتحديد" else "Tap to set"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // GPS Status Card
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -806,6 +970,11 @@ fun AccountScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                    Text(
+                        text = if (isAr) "تقدر تعدّل بياناتك في أي وقت" else "You can edit your details anytime",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it.take(80) },
@@ -834,7 +1003,9 @@ fun AccountScreen(
                                 profile.vehicleMakeModel,
                                 profile.vehicleColor,
                                 profile.vehiclePlate,
-                                profile.vehicleTypeEnum
+                                profile.vehicleTypeEnum,
+                                profile.walletNumber,
+                                profile.vehiclePhotoData
                             )
                         }
                     )
@@ -867,15 +1038,17 @@ fun AccountScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-
-                    if (!profile.captainAccountEnabled) {
-                        Text(
-                            text = if (isAr) "هيتم استخدام اسمك (${nameInput.ifBlank { profile.displayName }}) ورقمك وصورتك الحالية تلقائياً — حدد نوع المركبة وبياناتها وارفع الـ 5 صور تحت."
-                            else "Your name, phone & photo carry over automatically — add your vehicle details and upload the 5 required docs below.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = if (!profile.captainAccountEnabled) {
+                            if (isAr) "هيتم استخدام اسمك (${nameInput.ifBlank { profile.displayName }}) ورقمك وصورتك الحالية تلقائياً — حدد نوع المركبة وبياناتها وارفع الـ 5 صور تحت."
+                            else "Your name, phone & photo carry over automatically — add your vehicle details and upload the 5 required docs below."
+                        } else {
+                            if (isAr) "تقدر تعدّل بياناتك وبيانات المركبة والمحفظة في أي وقت"
+                            else "You can edit your profile, vehicle, and wallet details anytime"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     Image(
                         painter = painterResource(id = R.drawable.img_driver_car),
@@ -968,6 +1141,41 @@ fun AccountScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    OutlinedTextField(
+                        value = walletInput,
+                        onValueChange = { walletInput = it.take(40) },
+                        label = { Text(if (isAr) "رقم المحفظة / إنستاباي" else "Wallet / InstaPay number") },
+                        leadingIcon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = EmberOrangeGlow) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth().testTag("account_wallet_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VehiclePhotoThumb(
+                            vehiclePhotoData = vehiclePhotoData,
+                            vehicleType = selectedVehicleType,
+                            width = 88.dp,
+                            height = 56.dp
+                        )
+                        EmberOutlinedButton(
+                            text = if (vehiclePhotoData.isNotBlank()) {
+                                if (isAr) "تغيير صورة المركبة ✓" else "Change vehicle photo ✓"
+                            } else {
+                                if (isAr) "رفع صورة المركبة للراكب" else "Upload vehicle photo"
+                            },
+                            onClick = {
+                                vehiclePhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            testTag = "account_vehicle_photo_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
                     if (profile.captainAccountEnabled) {
                         EmberPrimaryButton(
@@ -975,7 +1183,18 @@ fun AccountScreen(
                             loading = isBusy,
                             testTag = "save_vehicle_button",
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { onSaveVehicle(nameInput, mobileInput, makeInput, colorInput, plateInput, selectedVehicleType) }
+                            onClick = {
+                                onSaveVehicle(
+                                    nameInput,
+                                    mobileInput,
+                                    makeInput,
+                                    colorInput,
+                                    plateInput,
+                                    selectedVehicleType,
+                                    walletInput.trim(),
+                                    vehiclePhotoData
+                                )
+                            }
                         )
                     }
                 }
@@ -1069,7 +1288,14 @@ fun AccountScreen(
                                     }
                                     else -> {
                                         upgradeError = null
-                                        onSubmitCaptainUpgrade(selectedVehicleType, makeInput, colorInput, plateInput)
+                                        onSubmitCaptainUpgrade(
+                                            selectedVehicleType,
+                                            makeInput,
+                                            colorInput,
+                                            plateInput,
+                                            walletInput.trim(),
+                                            vehiclePhotoData
+                                        )
                                     }
                                 }
                             }
@@ -1078,6 +1304,17 @@ fun AccountScreen(
                 }
             }
         }
+
+        ChangePasswordCard(
+            defaultContact = mobileInput.ifBlank { email },
+            email = email,
+            isBusy = isBusy,
+            hasPasswordProvider = hasPasswordProvider,
+            onRequestResetCode = onRequestPasswordResetCode,
+            onChangeWithOld = onChangePasswordWithOld,
+            onResetWithCode = onResetPasswordWithCode,
+            onSendResetEmail = onSendPasswordResetEmail
+        )
 
         EmberOutlinedButton(
             text = strings.signOut,
@@ -1089,4 +1326,355 @@ fun AccountScreen(
 
         Spacer(Modifier.height(12.dp))
     }
+
+    if (editingSavedPlace != null) {
+        val isHome = editingSavedPlace == "HOME"
+        PlacePickerDialog(
+            title = if (isHome) {
+                if (isAr) "اختيار مكان البيت" else "Choose Home Place"
+            } else {
+                if (isAr) "اختيار مكان الشغل" else "Choose Work Place"
+            },
+            selectedId = if (isHome) homePlace?.id.orEmpty() else workPlace?.id.orEmpty(),
+            showUseMyLocation = false,
+            searchResults = placeSearchResults,
+            isSearching = isSearchingPlaces,
+            onSearch = onSearchPlaces,
+            onUseMyLocation = {},
+            onPickOnMap = {
+                editingSavedPlace = null
+                onClearPlaceSearch()
+            },
+            onSelect = { place ->
+                if (isHome) onSaveHomePlace(place) else onSaveWorkPlace(place)
+                editingSavedPlace = null
+                onClearPlaceSearch()
+            },
+            onDismiss = {
+                editingSavedPlace = null
+                onClearPlaceSearch()
+            }
+        )
+    }
 }
+
+@Composable
+private fun ChangePasswordCard(
+    defaultContact: String,
+    email: String,
+    isBusy: Boolean,
+    hasPasswordProvider: Boolean,
+    onRequestResetCode: (contact: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onChangeWithOld: (oldPassword: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onResetWithCode: (code: String, contact: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onSendResetEmail: (onResult: (Result<String>) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    val isAr = LocalAppLanguage.current.isRtl
+    var useAdminCode by remember { mutableStateOf(!hasPasswordProvider) }
+    var oldOrCodeInput by remember { mutableStateOf("") }
+    var newPasswordInput by remember { mutableStateOf("") }
+    var contactInput by remember(defaultContact) { mutableStateOf(defaultContact) }
+    var showNewPassword by remember { mutableStateOf(false) }
+    var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var feedbackIsError by remember { mutableStateOf(false) }
+    var requestSent by remember { mutableStateOf(false) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = EmberOrange,
+        unfocusedBorderColor = CoalBorder
+    )
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = CoalCard,
+        border = BorderStroke(1.dp, CoalBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("change_password_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Rounded.LockReset,
+                        contentDescription = null,
+                        tint = EmberOrangeGlow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isAr) "تغيير كلمة المرور" else "Change Password",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (!hasPasswordProvider) {
+                    StatusPill(
+                        text = if (isAr) "دخول Google" else "Google Auth",
+                        containerColor = EmberOrangeContainer,
+                        contentColor = EmberOrangeGlow
+                    )
+                }
+            }
+
+            // Mode Toggle: Old Password vs Admin Reset Code
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    false to (if (isAr) "كلمة المرور القديمة" else "Old Password"),
+                    true to (if (isAr) "كود التعيين من الأدمن" else "Admin Reset Code")
+                ).forEach { (isCodeMode, label) ->
+                    val active = useAdminCode == isCodeMode
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (active) EmberOrangeContainer else CoalVoid,
+                        border = BorderStroke(1.dp, if (active) EmberOrange else CoalBorder),
+                        onClick = {
+                            useAdminCode = isCodeMode
+                            oldOrCodeInput = ""
+                            feedbackMessage = null
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag(if (isCodeMode) "pwd_mode_admin_code" else "pwd_mode_old")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isCodeMode) Icons.Rounded.Key else Icons.Rounded.LockReset,
+                                contentDescription = null,
+                                tint = if (active) EmberOrangeGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) EmberOrangeGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (useAdminCode) {
+                Text(
+                    text = if (isAr) {
+                        "مش فاكر الباسورد القديم؟ ابعت طلب للأدمن وهيعملك كود تعيين (15 حرف ورقم) تحطه مكان الباسورد القديم وتحط باسورد جديد."
+                    } else {
+                        "Forgot your old password? Request a 15-character reset code from Admin and enter it in place of your old password."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = contactInput,
+                    onValueChange = { contactInput = it.take(100) },
+                    label = { Text(if (isAr) "رقم الموبايل أو الإيميل للتأكيد" else "Phone or email for verification") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth().testTag("pwd_reset_contact_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EmberOutlinedButton(
+                        text = if (requestSent) {
+                            if (isAr) "تم إرسال الطلب ✓" else "Sent ✓"
+                        } else {
+                            if (isAr) "طلب كود من الأدمن" else "Request Code"
+                        },
+                        enabled = !isBusy && contactInput.trim().length >= 3,
+                        accentColor = EmberOrangeGlow,
+                        testTag = "pwd_request_admin_code_button",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            feedbackMessage = null
+                            onRequestResetCode(contactInput.trim()) { res ->
+                                res.onSuccess {
+                                    requestSent = true
+                                    feedbackIsError = false
+                                    feedbackMessage = if (isAr) {
+                                        "تم إرسال طلبك للأدمن بنجاح ✓ تقدر كمان تتواصل معاه على $ADMIN_SUPPORT_PHONE."
+                                    } else {
+                                        "Request sent to Admin ✓ You can also contact $ADMIN_SUPPORT_PHONE."
+                                    }
+                                }.onFailure { err ->
+                                    feedbackIsError = true
+                                    feedbackMessage = err.localizedMessage
+                                }
+                            }
+                        }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SignalGreenContainer,
+                        border = BorderStroke(1.dp, SignalGreen.copy(alpha = 0.55f)),
+                        onClick = {
+                            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$ADMIN_SUPPORT_PHONE"))
+                            runCatching { context.startActivity(dial) }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("pwd_call_admin_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Icon(Icons.Rounded.Call, contentDescription = "Call Admin", tint = SignalGreen, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SignalGreenContainer,
+                        border = BorderStroke(1.dp, SignalGreen.copy(alpha = 0.55f)),
+                        onClick = {
+                            val msg = Uri.encode("السلام عليكم، محتاج كود تعيين كلمة المرور لحسابي في كار جو ($contactInput)")
+                            val wa = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/2$ADMIN_SUPPORT_PHONE?text=$msg"))
+                            runCatching { context.startActivity(wa) }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("pwd_whatsapp_admin_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Icon(Icons.Rounded.Chat, contentDescription = "WhatsApp Admin", tint = SignalGreen, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+
+            // Old password OR 15-char Admin Reset Code field (same slot as requested!)
+            OutlinedTextField(
+                value = oldOrCodeInput,
+                onValueChange = { raw ->
+                    oldOrCodeInput = if (useAdminCode) {
+                        raw.uppercase().filter { it.isLetterOrDigit() }.take(15)
+                    } else {
+                        raw.take(100)
+                    }
+                },
+                label = {
+                    Text(
+                        if (useAdminCode) {
+                            if (isAr) "كود التعيين 15 حرف ورقم (مكان القديم)" else "15-char Admin Reset Code"
+                        } else {
+                            if (isAr) "كلمة المرور القديمة" else "Old Password"
+                        }
+                    )
+                },
+                textStyle = if (useAdminCode) {
+                    MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.bodyLarge
+                },
+                visualTransformation = if (useAdminCode) VisualTransformation.None else PasswordVisualTransformation(),
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth().testTag("pwd_old_or_code_input")
+            )
+
+            OutlinedTextField(
+                value = newPasswordInput,
+                onValueChange = { newPasswordInput = it.take(100) },
+                label = { Text(if (isAr) "كلمة المرور الجديدة (6 أحرف على الأقل)" else "New Password (6+ chars)") },
+                visualTransformation = if (showNewPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showNewPassword = !showNewPassword }) {
+                        Icon(
+                            imageVector = if (showNewPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (isAr) "إظهار/إخفاء كلمة المرور" else "Toggle password visibility",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth().testTag("pwd_new_input")
+            )
+
+            if (feedbackMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (feedbackIsError) SignalRedContainer else SignalGreenContainer,
+                    border = BorderStroke(1.dp, (if (feedbackIsError) SignalRed else SignalGreen).copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = feedbackMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (feedbackIsError) SignalRed else SignalGreen,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            EmberPrimaryButton(
+                text = if (useAdminCode) {
+                    if (isAr) "تحقق من الكود وتحديث كلمة المرور" else "Verify Code & Update Password"
+                } else {
+                    if (isAr) "تحديث كلمة المرور" else "Update Password"
+                },
+                loading = isBusy,
+                enabled = oldOrCodeInput.isNotBlank() && newPasswordInput.length >= 6,
+                testTag = "pwd_submit_button",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    feedbackMessage = null
+                    val callback: (Result<String>) -> Unit = { res ->
+                        res.onSuccess { msg ->
+                            feedbackIsError = false
+                            feedbackMessage = msg
+                            oldOrCodeInput = ""
+                            newPasswordInput = ""
+                        }.onFailure { err ->
+                            feedbackIsError = true
+                            feedbackMessage = err.localizedMessage
+                        }
+                    }
+                    if (useAdminCode) {
+                        onResetWithCode(oldOrCodeInput.trim(), contactInput.trim(), newPasswordInput, callback)
+                    } else {
+                        onChangeWithOld(oldOrCodeInput, newPasswordInput, callback)
+                    }
+                }
+            )
+
+            if (email.isNotBlank()) {
+                EmberOutlinedButton(
+                    text = if (isAr) "إرسال رابط تعيين كلمة المرور لإيميلي" else "Send password reset email",
+                    enabled = !isBusy,
+                    testTag = "pwd_send_email_link_button",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        feedbackMessage = null
+                        onSendResetEmail { res ->
+                            res.onSuccess { msg ->
+                                feedbackIsError = false
+                                feedbackMessage = msg
+                            }.onFailure { err ->
+                                feedbackIsError = true
+                                feedbackMessage = err.localizedMessage
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+

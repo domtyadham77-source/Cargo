@@ -6,8 +6,10 @@ import android.os.Looper
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.geo.CityPlace
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
+import org.json.JSONObject
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
@@ -20,14 +22,23 @@ import kotlinx.coroutines.flow.map
 
 private val Context.emberDataStore by preferencesDataStore(name = "embergo_prefs")
 
+data class LastRideSnapshot(
+    val pickup: CityPlace,
+    val dropoff: CityPlace,
+    val vehicleType: VehicleType = VehicleType.CAR,
+    val paymentMethod: PaymentMethod = PaymentMethod.CASH
+)
+
 data class PendingProfileDraft(
     val fullName: String = "",
     val mobileNumber: String = "",
+    val walletNumber: String = "",
     val preferredRole: UserRole = UserRole.RIDER,
     val vehicleType: VehicleType = VehicleType.CAR,
     val vehicleMakeModel: String = "",
     val vehicleColor: String = "",
     val vehiclePlate: String = "",
+    val vehiclePhotoData: String = "",
     val docsUploadedCount: Int = 0
 )
 
@@ -35,13 +46,18 @@ class RolePreferences(private val context: Context) {
     private val roleKey = stringPreferencesKey("last_role")
     private val pendingNameKey = stringPreferencesKey("pending_full_name")
     private val pendingMobileKey = stringPreferencesKey("pending_mobile")
+    private val pendingWalletKey = stringPreferencesKey("pending_wallet")
     private val pendingMakeKey = stringPreferencesKey("pending_vehicle_make")
     private val pendingColorKey = stringPreferencesKey("pending_vehicle_color")
     private val pendingPlateKey = stringPreferencesKey("pending_vehicle_plate")
+    private val pendingVehiclePhotoKey = stringPreferencesKey("pending_vehicle_photo")
     private val pendingDocsKey = stringPreferencesKey("pending_docs_count")
     private val pendingVehicleTypeKey = stringPreferencesKey("pending_vehicle_type")
     private val languageKey = stringPreferencesKey("app_language")
     private val lastReviewMilestoneKey = stringPreferencesKey("last_app_review_milestone")
+    private val homePlaceKey = stringPreferencesKey("saved_home_place")
+    private val workPlaceKey = stringPreferencesKey("saved_work_place")
+    private val lastRideKey = stringPreferencesKey("last_ride_snapshot")
 
     val roleFlow: Flow<UserRole> = context.emberDataStore.data.map { prefs ->
         UserRole.fromRaw(prefs[roleKey])
@@ -53,6 +69,82 @@ class RolePreferences(private val context: Context) {
 
     val lastReviewMilestoneFlow: Flow<Int> = context.emberDataStore.data.map { prefs ->
         prefs[lastReviewMilestoneKey]?.toIntOrNull() ?: 0
+    }
+
+    val homePlaceFlow: Flow<CityPlace?> = context.emberDataStore.data.map { prefs ->
+        decodeCityPlace(prefs[homePlaceKey])
+    }
+
+    val workPlaceFlow: Flow<CityPlace?> = context.emberDataStore.data.map { prefs ->
+        decodeCityPlace(prefs[workPlaceKey])
+    }
+
+    val lastRideFlow: Flow<LastRideSnapshot?> = context.emberDataStore.data.map { prefs ->
+        decodeLastRide(prefs[lastRideKey])
+    }
+
+    suspend fun saveHomePlace(place: CityPlace?) {
+        context.emberDataStore.edit { prefs ->
+            if (place == null) prefs.remove(homePlaceKey) else prefs[homePlaceKey] = encodeCityPlace(place)
+        }
+    }
+
+    suspend fun saveWorkPlace(place: CityPlace?) {
+        context.emberDataStore.edit { prefs ->
+            if (place == null) prefs.remove(workPlaceKey) else prefs[workPlaceKey] = encodeCityPlace(place)
+        }
+    }
+
+    suspend fun saveLastRide(snapshot: LastRideSnapshot) {
+        context.emberDataStore.edit { prefs ->
+            val obj = JSONObject().apply {
+                put("pickup", JSONObject(encodeCityPlace(snapshot.pickup)))
+                put("dropoff", JSONObject(encodeCityPlace(snapshot.dropoff)))
+                put("vehicleType", snapshot.vehicleType.name)
+                put("paymentMethod", snapshot.paymentMethod.name)
+            }
+            prefs[lastRideKey] = obj.toString()
+        }
+    }
+
+    private fun encodeCityPlace(place: CityPlace): String = JSONObject().apply {
+        put("id", place.id)
+        put("name", place.name.take(100))
+        put("subtitle", place.subtitle.take(120))
+        put("lat", place.lat)
+        put("lng", place.lng)
+    }.toString()
+
+    private fun decodeCityPlace(raw: String?): CityPlace? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val lat = obj.optDouble("lat", Double.NaN)
+            val lng = obj.optDouble("lng", Double.NaN)
+            if (lat.isNaN() || lng.isNaN()) return null
+            CityPlace(
+                id = obj.optString("id", "saved_${lat}_$lng"),
+                name = obj.optString("name", "Saved Place"),
+                subtitle = obj.optString("subtitle", ""),
+                lat = lat,
+                lng = lng
+            )
+        }.getOrNull()
+    }
+
+    private fun decodeLastRide(raw: String?): LastRideSnapshot? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val pickup = decodeCityPlace(obj.optJSONObject("pickup")?.toString()) ?: return null
+            val dropoff = decodeCityPlace(obj.optJSONObject("dropoff")?.toString()) ?: return null
+            LastRideSnapshot(
+                pickup = pickup,
+                dropoff = dropoff,
+                vehicleType = VehicleType.fromRaw(obj.optString("vehicleType")),
+                paymentMethod = PaymentMethod.fromRaw(obj.optString("paymentMethod"))
+            )
+        }.getOrNull()
     }
 
     suspend fun saveLastReviewMilestone(count: Int) {
@@ -71,11 +163,13 @@ class RolePreferences(private val context: Context) {
         PendingProfileDraft(
             fullName = prefs[pendingNameKey].orEmpty(),
             mobileNumber = prefs[pendingMobileKey].orEmpty(),
+            walletNumber = prefs[pendingWalletKey].orEmpty(),
             preferredRole = UserRole.fromRaw(prefs[roleKey]),
             vehicleType = VehicleType.fromRaw(prefs[pendingVehicleTypeKey]),
             vehicleMakeModel = prefs[pendingMakeKey].orEmpty(),
             vehicleColor = prefs[pendingColorKey].orEmpty(),
             vehiclePlate = prefs[pendingPlateKey].orEmpty(),
+            vehiclePhotoData = prefs[pendingVehiclePhotoKey].orEmpty(),
             docsUploadedCount = prefs[pendingDocsKey]?.toIntOrNull() ?: 0
         )
     }
@@ -94,16 +188,21 @@ class RolePreferences(private val context: Context) {
         vehicleColor: String = "",
         vehiclePlate: String = "",
         docsUploadedCount: Int = 0,
-        vehicleType: VehicleType = VehicleType.CAR
+        vehicleType: VehicleType = VehicleType.CAR,
+        walletNumber: String = "",
+        vehiclePhotoData: String = ""
     ) {
         context.emberDataStore.edit { prefs ->
             prefs[roleKey] = role.name
             prefs[pendingNameKey] = fullName.trim().take(80)
             prefs[pendingMobileKey] = mobileNumber.trim().take(24)
+            prefs[pendingWalletKey] = walletNumber.trim().take(40)
             prefs[pendingVehicleTypeKey] = vehicleType.name
             prefs[pendingMakeKey] = vehicleMakeModel.trim().take(60)
             prefs[pendingColorKey] = vehicleColor.trim().take(30)
             prefs[pendingPlateKey] = vehiclePlate.trim().uppercase().take(20)
+            if (vehiclePhotoData.isNotBlank()) prefs[pendingVehiclePhotoKey] = vehiclePhotoData.take(40_000)
+            else prefs.remove(pendingVehiclePhotoKey)
             prefs[pendingDocsKey] = docsUploadedCount.coerceIn(0, 5).toString()
         }
     }
@@ -112,10 +211,12 @@ class RolePreferences(private val context: Context) {
         context.emberDataStore.edit { prefs ->
             prefs.remove(pendingNameKey)
             prefs.remove(pendingMobileKey)
+            prefs.remove(pendingWalletKey)
             prefs.remove(pendingVehicleTypeKey)
             prefs.remove(pendingMakeKey)
             prefs.remove(pendingColorKey)
             prefs.remove(pendingPlateKey)
+            prefs.remove(pendingVehiclePhotoKey)
             prefs.remove(pendingDocsKey)
         }
     }
@@ -138,9 +239,9 @@ class LocationTracker(private val context: Context) {
                 }
             }
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 4000L)
-            .setMinUpdateIntervalMillis(2500L)
-            .setMinUpdateDistanceMeters(15f)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 6000L)
+            .setMinUpdateIntervalMillis(4000L)
+            .setMinUpdateDistanceMeters(25f)
             .build()
 
         val callback = object : LocationCallback() {

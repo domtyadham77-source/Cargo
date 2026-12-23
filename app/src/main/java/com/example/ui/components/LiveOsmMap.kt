@@ -34,6 +34,7 @@ import com.example.data.ActiveDriver
 import com.example.data.Ride
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
+import com.example.geo.ServiceArea
 import com.example.ui.theme.MapGround
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -105,6 +106,10 @@ fun LiveOsmMap(
         if (!tiles.exists()) tiles.mkdirs()
         cfg.osmdroidBasePath = base
         cfg.osmdroidTileCache = tiles
+        cfg.tileFileSystemCacheMaxBytes = 80L * 1024L * 1024L
+        cfg.tileFileSystemCacheTrimBytes = 60L * 1024L * 1024L
+        cfg.expirationExtendedDuration = 14L * 24L * 60L * 60L * 1000L
+        cfg.tileDownloadThreads = 2
         true
     }
 
@@ -124,11 +129,20 @@ fun LiveOsmMap(
             setTileSource(if (useDarkTiles) CargoTileSources.CartoDarkMatter else TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            minZoomLevel = 3.0
+            minZoomLevel = 11.0
             maxZoomLevel = 19.5
             isTilesScaledToDpi = true
-            controller.setZoom(14.0)
-            controller.setCenter(GeoPoint(userLocation.lat, userLocation.lng))
+            setScrollableAreaLimitDouble(
+                BoundingBox(
+                    ServiceArea.MAP_SCROLL_MAX_LAT,
+                    ServiceArea.MAP_SCROLL_MAX_LNG,
+                    ServiceArea.MAP_SCROLL_MIN_LAT,
+                    ServiceArea.MAP_SCROLL_MIN_LNG
+                )
+            )
+            controller.setZoom(13.0)
+            val initialCenter = if (ServiceArea.contains(userLocation)) userLocation else ServiceArea.PRIMARY_HUB
+            controller.setCenter(GeoPoint(initialCenter.lat, initialCenter.lng))
             setBackgroundColor(android.graphics.Color.parseColor("#0E1014"))
         }
     }
@@ -181,10 +195,11 @@ fun LiveOsmMap(
         }
     }
 
-    // Explicit camera recenter on user live GPS
+    // Explicit camera recenter on user live GPS (stays inside active service zone)
     LaunchedEffect(recenterTrigger) {
         if (recenterTrigger > 0) {
-            mapView.controller.animateTo(GeoPoint(userLocation.lat, userLocation.lng), 16.0, 550L)
+            val target = if (ServiceArea.contains(userLocation)) userLocation else ServiceArea.PRIMARY_HUB
+            mapView.controller.animateTo(GeoPoint(target.lat, target.lng), 15.5, 550L)
         }
     }
 
@@ -208,6 +223,17 @@ fun LiveOsmMap(
             update = { map ->
                 map.overlays.clear()
                 map.overlays.add(eventsOverlay)
+
+                // 0. Active Cargo service area boundary (El-Mostakbal, El Shorouk, Obour)
+                val serviceZoneOverlay = Polygon(map).apply {
+                    points = ServiceArea.POLYGON.map { GeoPoint(it.lat, it.lng) }
+                    fillPaint.color = 0x0DFF5A1F
+                    outlinePaint.color = 0xCCFF5A1F.toInt()
+                    outlinePaint.strokeWidth = 5f
+                    outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f, 10f), 0f)
+                    infoWindow = null
+                }
+                map.overlays.add(serviceZoneOverlay)
 
                 // 1. Optional 3x3 Geohash Sector grid (Captain Radar mode)
                 if (showGeohashGrid) {

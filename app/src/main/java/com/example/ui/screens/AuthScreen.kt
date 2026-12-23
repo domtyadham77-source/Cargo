@@ -93,9 +93,15 @@ import com.example.data.onGoogleSignInClicked
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.tasks.await
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.PhotoCamera
 import com.example.ui.components.CaptainDocumentsSection
 import com.example.ui.components.EmberOutlinedButton
 import com.example.ui.components.EmberPrimaryButton
+import com.example.ui.components.VehiclePhotoThumb
 import com.example.ui.i18n.LanguageToggleButton
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -155,12 +161,33 @@ fun AuthScreen(
     var vehicleMakeModel by remember { mutableStateOf("") }
     var vehicleColor by remember { mutableStateOf("") }
     var vehiclePlate by remember { mutableStateOf("") }
+    var walletNumber by remember { mutableStateOf("") }
+    var vehiclePhotoData by remember { mutableStateOf("") }
     var captainDocs by remember { mutableStateOf(CaptainDocsSummary()) }
 
     var isGoogleLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var providerNotice by remember { mutableStateOf<String?>(null) }
     var showRecoveryDialog by remember { mutableStateOf(false) }
+
+    val vehiclePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                docsStore.encodeVehiclePhotoFromUri(context, uri)
+                    .onSuccess { encoded ->
+                        if (encoded.isNotBlank()) {
+                            vehiclePhotoData = encoded
+                            errorMessage = null
+                        }
+                    }
+                    .onFailure {
+                        errorMessage = if (appLanguage.isRtl) "تعذر قراءة صورة المركبة" else "Could not load vehicle photo."
+                    }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val lastRole = rolePreferences.roleFlow.firstOrNull()
@@ -183,7 +210,7 @@ fun AuthScreen(
         val mobile = if (activeTab == AuthTab.REGISTER) regMobile.trim() else loginMobile.trim()
         val docsCount = if (selectedRole == UserRole.DRIVER) captainDocs.count else 0
         scope.launch {
-            if (fullName.isNotEmpty() || mobile.isNotEmpty() || (selectedRole == UserRole.DRIVER && (vehicleMakeModel.isNotBlank() || docsCount > 0))) {
+            if (fullName.isNotEmpty() || mobile.isNotEmpty() || (selectedRole == UserRole.DRIVER && (vehicleMakeModel.isNotBlank() || walletNumber.isNotBlank() || vehiclePhotoData.isNotBlank() || docsCount > 0))) {
                 rolePreferences.savePendingProfile(
                     fullName = fullName,
                     mobileNumber = mobile,
@@ -192,7 +219,9 @@ fun AuthScreen(
                     vehicleColor = if (selectedRole == UserRole.DRIVER) vehicleColor else "",
                     vehiclePlate = if (selectedRole == UserRole.DRIVER) vehiclePlate else "",
                     docsUploadedCount = docsCount,
-                    vehicleType = if (selectedRole == UserRole.DRIVER) vehicleType else VehicleType.CAR
+                    vehicleType = if (selectedRole == UserRole.DRIVER) vehicleType else VehicleType.CAR,
+                    walletNumber = if (selectedRole == UserRole.DRIVER) walletNumber.trim() else "",
+                    vehiclePhotoData = if (selectedRole == UserRole.DRIVER) vehiclePhotoData else ""
                 )
             } else {
                 rolePreferences.saveRole(selectedRole)
@@ -654,6 +683,42 @@ fun AuthScreen(
                                     )
                                 }
 
+                                EmberAuthField(
+                                    value = walletNumber,
+                                    onValueChange = { walletNumber = it.take(40) },
+                                    label = if (appLanguage.isRtl) "رقم المحفظة / إنستاباي" else "Wallet / InstaPay number",
+                                    placeholder = "010xxxxxxxx / user@instapay",
+                                    leadingIcon = Icons.Rounded.AccountBalanceWallet,
+                                    testTag = "captain_wallet_input"
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VehiclePhotoThumb(
+                                        vehiclePhotoData = vehiclePhotoData,
+                                        vehicleType = vehicleType,
+                                        width = 86.dp,
+                                        height = 56.dp
+                                    )
+                                    EmberOutlinedButton(
+                                        text = if (vehiclePhotoData.isNotBlank()) {
+                                            if (appLanguage.isRtl) "تغيير صورة المركبة ✓" else "Change vehicle photo ✓"
+                                        } else {
+                                            if (appLanguage.isRtl) "صورة المركبة (تظهر للراكب)" else "Vehicle photo (optional)"
+                                        },
+                                        onClick = {
+                                            vehiclePhotoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        testTag = "captain_vehicle_photo_button",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
                                 HorizontalDivider(color = CoalBorder, modifier = Modifier.padding(vertical = 4.dp))
 
                                 CaptainDocumentsSection(
@@ -708,7 +773,9 @@ fun AuthScreen(
                                                     vehicleColor = if (captainForm) vehicleColor else "",
                                                     vehiclePlate = if (captainForm) vehiclePlate else "",
                                                     docsUploadedCount = if (captainForm) captainDocs.count else 0,
-                                                    vehicleType = if (captainForm) vehicleType else VehicleType.CAR
+                                                    vehicleType = if (captainForm) vehicleType else VehicleType.CAR,
+                                                    walletNumber = if (captainForm) walletNumber.trim() else "",
+                                                    vehiclePhotoData = if (captainForm) vehiclePhotoData else ""
                                                 )
                                             }
                                             providerNotice = if (captainForm) {

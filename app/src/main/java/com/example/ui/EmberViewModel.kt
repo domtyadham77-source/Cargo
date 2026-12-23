@@ -9,9 +9,12 @@ import com.example.data.CaptainDocsStore
 import com.example.data.CaptainDocsSummary
 import com.example.data.ChatMessage
 import com.example.data.EmberRepository
+import com.example.data.LastRideSnapshot
 import com.example.data.LocationTracker
 import com.example.data.OfferSortMode
 import com.example.data.OfferStatus
+import com.example.data.PasswordResetRequest
+import com.example.data.PaymentMethod
 import com.example.data.PricingConfig
 import com.example.data.RecoveryCode
 import com.example.data.Ride
@@ -28,7 +31,11 @@ import com.example.geo.CityPlace
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
 import com.example.geo.RoutingAndGeocoding
+import com.example.geo.ServiceArea
 import com.example.ui.components.MapPickTarget
+import com.google.firebase.Firebase
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -48,6 +55,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlin.math.round
 
 enum class AppTab { MAP, TRIPS, ACCOUNT, ADMIN }
@@ -56,6 +64,7 @@ data class RideDraft(
     val pickup: CityPlace = GeoHash.CITY_LANDMARKS[0],
     val dropoff: CityPlace = GeoHash.CITY_LANDMARKS[1],
     val vehicleType: VehicleType = VehicleType.CAR,
+    val paymentMethod: PaymentMethod = PaymentMethod.CASH,
     val riderOfferFare: Double = 55.0,
     val note: String = "",
     val pricing: PricingConfig = PricingConfig(),
@@ -108,6 +117,9 @@ class EmberViewModel(
     private val _currentLocation = MutableStateFlow(GeoHash.DEFAULT_CITY_CENTER)
     val currentLocation: StateFlow<LatLng> = _currentLocation.asStateFlow()
 
+    private var lastLanguageCode: String =
+        if (java.util.Locale.getDefault().language == "ar") "ar" else "en"
+
     private val _draft = MutableStateFlow(createInitialDraft())
     val draft: StateFlow<RideDraft> = _draft.asStateFlow()
 
@@ -129,6 +141,18 @@ class EmberViewModel(
 
     private val _captainDocs = MutableStateFlow(CaptainDocsSummary())
     val captainDocs: StateFlow<CaptainDocsSummary> = _captainDocs.asStateFlow()
+
+    private val _driverOfferExpiries = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val driverOfferExpiries: StateFlow<Map<String, Long>> = _driverOfferExpiries.asStateFlow()
+
+    val homePlace: StateFlow<CityPlace?> = rolePreferences.homePlaceFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val workPlace: StateFlow<CityPlace?> = rolePreferences.workPlaceFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val lastRideSnapshot: StateFlow<LastRideSnapshot?> = rolePreferences.lastRideFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     // Live Real Map & Routing State
     private val _mainRoutePoints = MutableStateFlow<List<LatLng>>(emptyList())
@@ -207,11 +231,22 @@ class EmberViewModel(
             MutableStateFlow(emptyList())
         }
 
+    val adminPasswordResetRequests: StateFlow<List<PasswordResetRequest>> =
+        if (isAdmin) {
+            repository.observePasswordResetRequestsForAdmin()
+                .catch { emit(emptyList()) }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        } else {
+            MutableStateFlow(emptyList())
+        }
+
     private var gpsJob: Job? = null
     private var mainRouteJob: Job? = null
     private var approachRouteJob: Job? = null
     private var searchJob: Job? = null
     private var hasReceivedFirstRealGps = false
+    private var hasAutoSetPickupFromGps = false
+    private var hasWarnedOutsideGps = false
     private var lastApproachOrigin: LatLng? = null
     private var lastApproachTargetKey: String = ""
     private var lastGpsPublishMs = 0L
@@ -406,6 +441,8 @@ class EmberViewModel(
             val resolvedMake = pending?.vehicleMakeModel.orEmpty()
             val resolvedColor = pending?.vehicleColor.orEmpty()
             val resolvedPlate = pending?.vehiclePlate.orEmpty()
+            val resolvedWallet = pending?.walletNumber.orEmpty()
+            val resolvedVehiclePhoto = pending?.vehiclePhotoData.orEmpty()
             val resolvedDocsCount = maxOf(pending?.docsUploadedCount ?: 0, loadedDocs.count)
             val resolvedVehicleType = pending?.vehicleType ?: VehicleType.CAR
             repository.ensureUserProfile(
@@ -417,12 +454,16 @@ class EmberViewModel(
                 vehicleColor = resolvedColor,
                 vehiclePlate = resolvedPlate,
                 docsUploadedCount = if (savedRole == UserRole.DRIVER || loadedDocs.count > 0) resolvedDocsCount else 0,
-                vehicleType = resolvedVehicleType
+                vehicleType = resolvedVehicleType,
+                walletNumber = resolvedWallet,
+                vehiclePhotoData = resolvedVehiclePhoto
             )
             if (pending != null && (
                     pending.fullName.isNotBlank() ||
                         pending.mobileNumber.isNotBlank() ||
+                        pending.walletNumber.isNotBlank() ||
                         pending.vehicleMakeModel.isNotBlank() ||
+                        pending.vehiclePhotoData.isNotBlank() ||
                         pending.docsUploadedCount > 0
                     )
             ) {
@@ -497,7 +538,7 @@ class EmberViewModel(
                 }
                 val targetKey = "${ride.id}_${ride.status}"
                 val movedKm = lastApproachOrigin?.let { GeoHash.haversineKm(it, origin) } ?: 999.0
-                if (targetKey != lastApproachTargetKey || movedKm >= 0.08) {
+                if (targetKey != lastApproachTargetKey || movedKm >= 0.20) {
                     lastApproachTargetKey = targetKey
                     lastApproachOrigin = origin
                     approachRouteJob?.cancel()
@@ -615,7 +656,9 @@ class EmberViewModel(
         vehicleType: VehicleType,
         makeModel: String,
         color: String,
-        plate: String
+        plate: String,
+        walletNumber: String = "",
+        vehiclePhotoData: String = ""
     ) {
         val docsCount = _captainDocs.value.count
         viewModelScope.launch {
@@ -625,7 +668,9 @@ class EmberViewModel(
                 makeModel = makeModel,
                 color = color,
                 plate = plate,
-                docsCount = docsCount
+                docsCount = docsCount,
+                walletNumber = walletNumber,
+                vehiclePhotoData = vehiclePhotoData
             )
             _isBusy.value = false
             res.onSuccess {
@@ -641,6 +686,10 @@ class EmberViewModel(
         if (granted) startLocationUpdates()
     }
 
+    fun syncLanguageCode(code: String) {
+        lastLanguageCode = code
+    }
+
     private fun startLocationUpdates() {
         if (gpsJob?.isActive == true) return
         gpsJob = viewModelScope.launch {
@@ -648,14 +697,43 @@ class EmberViewModel(
                 .catch { /* Keep last known or default city center gracefully */ }
                 .collect { loc ->
                     val prev = _currentLocation.value
+                    val insideZone = ServiceArea.contains(loc)
                     _currentLocation.value = loc
                     if (!hasReceivedFirstRealGps) {
                         hasReceivedFirstRealGps = true
-                        _cameraRecenterTrigger.value++
+                        if (insideZone) {
+                            _cameraRecenterTrigger.value++
+                        } else if (!hasWarnedOutsideGps) {
+                            hasWarnedOutsideGps = true
+                            _events.tryEmit(
+                                if (lastLanguageCode == "ar") {
+                                    "موقعك الحالي خارج نطاق الخدمة (المستقبل / الشروق / العبور) — فعّل الموقع الحقيقي أو حدد نقطة التحرك داخل الخريطة."
+                                } else {
+                                    "Your GPS location is outside the service zone (El-Mostakbal / Shorouk / Obour). Pick a point inside the zone."
+                                }
+                            )
+                        }
+                    }
+                    if (insideZone && !hasAutoSetPickupFromGps && activeRiderRide.value == null && _role.value == UserRole.RIDER) {
+                        hasAutoSetPickupFromGps = true
+                        val lang = lastLanguageCode
+                        launch {
+                            val place = RoutingAndGeocoding.reverseGeocode(loc, lang)
+                            if (activeRiderRide.value == null && updatePickup(place)) {
+                                _cameraRecenterTrigger.value++
+                                _events.tryEmit(
+                                    if (lang == "ar") {
+                                        "تم تحديد نقطة التحرك من موقعك الحالي — اختار وجهتك دلوقتي"
+                                    } else {
+                                        "Pickup set to your current location — now choose your destination"
+                                    }
+                                )
+                            }
+                        }
                     }
                     val now = System.currentTimeMillis()
                     val movedKm = lastGpsPublishLoc?.let { GeoHash.haversineKm(it, loc) } ?: 999.0
-                    val shouldPublish = (now - lastGpsPublishMs) >= 3500L || movedKm >= 0.015
+                    val shouldPublish = (now - lastGpsPublishMs) >= 6000L || movedKm >= 0.030
                     if (shouldPublish) {
                         lastGpsPublishMs = now
                         lastGpsPublishLoc = loc
@@ -678,11 +756,28 @@ class EmberViewModel(
         if (_hasLocationPermission.value) {
             startLocationUpdates()
             _cameraRecenterTrigger.value++
-            _events.tryEmit("GPS centered on your live position.")
+            val inside = ServiceArea.contains(_currentLocation.value)
+            _events.tryEmit(
+                if (inside) {
+                    if (lastLanguageCode == "ar") "تم تحديد موقعك الحالي على الخريطة" else "GPS centered on your live position."
+                } else {
+                    if (lastLanguageCode == "ar") {
+                        "موقعك الحالي خارج نطاق الخدمة — تم التركيز على مدينة المستقبل."
+                    } else {
+                        "Your GPS is outside the service zone — centered on El-Mostakbal City."
+                    }
+                }
+            )
         } else {
             _currentLocation.value = GeoHash.DEFAULT_CITY_CENTER
             _cameraRecenterTrigger.value++
-            _events.tryEmit("Centered on Cairo. Grant location for live GPS.")
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") {
+                    "تم التركيز على مدينة المستقبل. فعّل الموقع لـ GPS مباشر."
+                } else {
+                    "Centered on El-Mostakbal City. Grant location for live GPS."
+                }
+            )
         }
     }
 
@@ -703,41 +798,68 @@ class EmberViewModel(
     }
 
     fun onMapPointSelected(latLng: LatLng, languageCode: String) {
+        lastLanguageCode = languageCode
         val target = _mapPickTarget.value
         if (target == MapPickTarget.NONE) return
         _mapPickTarget.value = MapPickTarget.NONE
+        if (!ServiceArea.contains(latLng)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(languageCode == "ar"))
+            return
+        }
         viewModelScope.launch {
             val place = RoutingAndGeocoding.reverseGeocode(latLng, languageCode)
-            if (target == MapPickTarget.PICKUP) {
+            val updated = if (target == MapPickTarget.PICKUP) {
                 updatePickup(place)
             } else {
                 updateDropoff(place)
             }
-            _cameraFitTrigger.value++
+            if (updated) _cameraFitTrigger.value++
         }
     }
 
     fun useCurrentLocationAsPickup(languageCode: String) {
+        lastLanguageCode = languageCode
         val loc = _currentLocation.value
+        if (!ServiceArea.contains(loc)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(languageCode == "ar"))
+            return
+        }
         viewModelScope.launch {
             val place = RoutingAndGeocoding.reverseGeocode(loc, languageCode)
-            updatePickup(place)
-            _cameraFitTrigger.value++
+            if (updatePickup(place)) _cameraFitTrigger.value++
         }
     }
 
     fun searchPlaces(query: String, languageCode: String) {
+        lastLanguageCode = languageCode
         searchJob?.cancel()
-        if (query.trim().length < 2) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
             _placeSearchResults.value = emptyList()
+            _isSearchingPlaces.value = false
+            return
+        }
+        val localMatches = ServiceArea.matchingLandmarks(trimmed)
+        _placeSearchResults.value = localMatches
+        val hasExactLocalBuilding = localMatches.any {
+            val bare = it.name.removePrefix("عمارة ").trim().lowercase()
+            val q = trimmed.lowercase().replace("عمارة", "").replace("عماره", "").trim()
+            q.isNotEmpty() && (bare == q || bare.startsWith("$q "))
+        }
+        if (trimmed.length < 2 || hasExactLocalBuilding) {
             _isSearchingPlaces.value = false
             return
         }
         searchJob = viewModelScope.launch {
             _isSearchingPlaces.value = true
-            delay(320L)
-            val results = RoutingAndGeocoding.searchPlaces(query, _currentLocation.value, languageCode)
-            _placeSearchResults.value = results
+            delay(450L)
+            val remoteResults = RoutingAndGeocoding
+                .searchPlaces(trimmed, _currentLocation.value, languageCode)
+                .filter { ServiceArea.contains(it.lat, it.lng) }
+            val merged = LinkedHashMap<String, CityPlace>()
+            localMatches.forEach { merged[it.id] = it }
+            remoteResults.forEach { merged.putIfAbsent(it.id, it) }
+            _placeSearchResults.value = merged.values.toList()
             _isSearchingPlaces.value = false
         }
     }
@@ -748,7 +870,11 @@ class EmberViewModel(
         _isSearchingPlaces.value = false
     }
 
-    fun updatePickup(place: CityPlace) {
+    fun updatePickup(place: CityPlace): Boolean {
+        if (!ServiceArea.contains(place.lat, place.lng)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
+            return false
+        }
         val current = _draft.value
         val next = current.copy(
             pickup = place,
@@ -757,9 +883,14 @@ class EmberViewModel(
             isStreetRoute = false
         )
         _draft.value = next.copy(riderOfferFare = next.suggestedFare)
+        return true
     }
 
-    fun updateDropoff(place: CityPlace) {
+    fun updateDropoff(place: CityPlace): Boolean {
+        if (!ServiceArea.contains(place.lat, place.lng)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
+            return false
+        }
         val current = _draft.value
         val next = current.copy(
             dropoff = place,
@@ -768,6 +899,7 @@ class EmberViewModel(
             isStreetRoute = false
         )
         _draft.value = next.copy(riderOfferFare = next.suggestedFare)
+        return true
     }
 
     fun adjustDraftFare(delta: Double) {
@@ -796,6 +928,55 @@ class EmberViewModel(
         _draft.value = next.copy(riderOfferFare = next.suggestedFare)
     }
 
+    fun selectDraftPaymentMethod(paymentMethod: PaymentMethod) {
+        _draft.value = _draft.value.copy(paymentMethod = paymentMethod)
+    }
+
+    fun saveHomePlace(place: CityPlace) {
+        if (!ServiceArea.contains(place.lat, place.lng)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
+            return
+        }
+        viewModelScope.launch {
+            rolePreferences.saveHomePlace(place)
+            _events.tryEmit(if (lastLanguageCode == "ar") "تم حفظ مكان البيت: ${place.name}" else "Home saved: ${place.name}")
+        }
+    }
+
+    fun saveWorkPlace(place: CityPlace) {
+        if (!ServiceArea.contains(place.lat, place.lng)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
+            return
+        }
+        viewModelScope.launch {
+            rolePreferences.saveWorkPlace(place)
+            _events.tryEmit(if (lastLanguageCode == "ar") "تم حفظ مكان الشغل: ${place.name}" else "Work saved: ${place.name}")
+        }
+    }
+
+    fun rebookLastRide() {
+        val last = lastRideSnapshot.value ?: return
+        if (!ServiceArea.contains(last.pickup.lat, last.pickup.lng) ||
+            !ServiceArea.contains(last.dropoff.lat, last.dropoff.lng)
+        ) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
+            return
+        }
+        val current = _draft.value
+        val next = current.copy(
+            pickup = last.pickup,
+            dropoff = last.dropoff,
+            vehicleType = last.vehicleType,
+            paymentMethod = last.paymentMethod,
+            routeDistanceKm = null,
+            routeEtaMinutes = null,
+            isStreetRoute = false
+        )
+        _draft.value = next.copy(riderOfferFare = next.suggestedFare)
+        _cameraFitTrigger.value++
+        _events.tryEmit(if (lastLanguageCode == "ar") "تم استرجاع آخر مشوار!" else "Last ride loaded!")
+    }
+
     fun requestRide() {
         val profile = currentProfileOrDefault()
         if (profile.accountDisabled) {
@@ -807,6 +988,12 @@ class EmberViewModel(
             return
         }
         val d = _draft.value
+        if (!ServiceArea.contains(d.pickup.lat, d.pickup.lng) ||
+            !ServiceArea.contains(d.dropoff.lat, d.dropoff.lng)
+        ) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
+            return
+        }
         if (d.pickup.id == d.dropoff.id || d.distanceKm < 0.1) {
             _events.tryEmit("Choose a different pickup and drop-off spot.")
             return
@@ -822,11 +1009,20 @@ class EmberViewModel(
                 routeDistanceKm = d.routeDistanceKm,
                 routeEtaMinutes = d.routeEtaMinutes,
                 pricing = d.pricing,
-                vehicleType = d.vehicleType
+                vehicleType = d.vehicleType,
+                paymentMethod = d.paymentMethod
             )
             _isBusy.value = false
             res.onSuccess {
                 _dismissedCompletedRideId.value = null
+                rolePreferences.saveLastRide(
+                    LastRideSnapshot(
+                        pickup = d.pickup,
+                        dropoff = d.dropoff,
+                        vehicleType = d.vehicleType,
+                        paymentMethod = d.paymentMethod
+                    )
+                )
                 _events.tryEmit("Broadcast to nearby ${d.vehicleType.labelEn} captains!")
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not create ride request."))
@@ -867,6 +1063,10 @@ class EmberViewModel(
 
     fun acceptOffer(offer: RideOffer) {
         val ride = activeRiderRide.value ?: return
+        if (offer.expiresAtMillis > 0L && System.currentTimeMillis() > offer.expiresAtMillis) {
+            _events.tryEmit(if (lastLanguageCode == "ar") "انتهت مدة العرض ده — اطلب من الكابتن يبعت عرض جديد." else "This offer has expired.")
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.acceptOfferAtomically(ride, offer)
@@ -887,15 +1087,29 @@ class EmberViewModel(
         }
     }
 
-    fun cancelActiveRide(asRole: UserRole) {
+    fun cancelActiveRide(
+        asRole: UserRole,
+        reason: String = "",
+        confirmedAccountName: String = ""
+    ) {
         val ride = if (asRole == UserRole.RIDER) activeRiderRide.value else activeDriverRide.value
         if (ride == null) return
+        val cleanName = confirmedAccountName.trim().ifBlank { currentProfileOrDefault().displayName }
+        val cleanReason = reason.trim()
+        if (cleanReason.isBlank()) {
+            _events.tryEmit(if (lastLanguageCode == "ar") "اكتب سبب الإلغاء الأول." else "Please enter a cancellation reason.")
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.cancelRide(ride.id)
+            val res = repository.cancelRide(ride.id, cleanReason, cleanName, asRole)
             _isBusy.value = false
-            res.onSuccess { _events.tryEmit("Ride cancelled.") }
-                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not cancel ride.")) }
+            res.onSuccess {
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") "تم إلغاء الرحلة وإرسال السبب للإدارة."
+                    else "Ride cancelled and reported to Admin."
+                )
+            }.onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not cancel ride.")) }
         }
     }
 
@@ -1026,8 +1240,9 @@ class EmberViewModel(
                 driverLocation = currentLocation.value
             )
             _isBusy.value = false
-            res.onSuccess {
-                _events.tryEmit("Offer sent: ${pricingConfig.value.currencyLabel} ${"%.0f".format(price)} to ${ride.riderName}")
+            res.onSuccess { expiresAt ->
+                _driverOfferExpiries.value = _driverOfferExpiries.value + (ride.id to expiresAt)
+                _events.tryEmit("Offer sent: ${pricingConfig.value.currencyLabel} ${"%.0f".format(price)} to ${ride.riderName} (30s)")
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not send offer."))
             }
@@ -1099,11 +1314,22 @@ class EmberViewModel(
         makeModel: String,
         color: String,
         plate: String,
-        vehicleType: VehicleType = VehicleType.CAR
+        vehicleType: VehicleType = VehicleType.CAR,
+        walletNumber: String = "",
+        vehiclePhotoData: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.updateVehicleDetails(makeModel, color, plate, displayName, mobileNumber, vehicleType)
+            val res = repository.updateVehicleDetails(
+                makeModel = makeModel,
+                color = color,
+                plate = plate,
+                displayName = displayName,
+                mobileNumber = mobileNumber,
+                vehicleType = vehicleType,
+                walletNumber = walletNumber,
+                vehiclePhotoData = vehiclePhotoData
+            )
             _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Profile updated.")
@@ -1191,14 +1417,19 @@ class EmberViewModel(
     }
 
     fun grantCaptainSubscriptionMonth(targetUserId: String, currentUntilMillis: Long) {
+        extendCaptainSubscriptionDays(targetUserId, currentUntilMillis, 30)
+    }
+
+    fun extendCaptainSubscriptionDays(targetUserId: String, currentUntilMillis: Long, days: Int) {
         if (!isAdmin || targetUserId.isBlank()) return
+        val safeDays = days.coerceIn(1, 365)
         val base = maxOf(System.currentTimeMillis(), currentUntilMillis)
-        val next = base + 30L * 24L * 60L * 60L * 1000L
+        val next = base + safeDays * 24L * 60L * 60L * 1000L
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.updateCaptainSubscription(targetUserId, next)
             _isBusy.value = false
-            res.onSuccess { _events.tryEmit("Captain subscription extended +30 days!") }
+            res.onSuccess { _events.tryEmit("Captain subscription extended +$safeDays days!") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not update subscription.")) }
         }
     }
@@ -1225,14 +1456,25 @@ class EmberViewModel(
         }
     }
 
-    fun generateRecoveryCode(targetContact: String, targetUserId: String, ttlMinutes: Int) {
+    fun generateRecoveryCode(
+        targetContact: String,
+        targetUserId: String,
+        ttlMinutes: Int,
+        fulfillRequestId: String = ""
+    ) {
         if (!isAdmin) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.generateRecoveryCode(targetContact, targetUserId, ttlMinutes)
+            if (res.isSuccess && fulfillRequestId.isNotBlank()) {
+                repository.markPasswordResetRequestFulfilled(fulfillRequestId)
+            }
             _isBusy.value = false
             res.onSuccess { created ->
-                _events.tryEmit("Recovery code created: ${created.code}")
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") "تم إنشاء كود التعيين: ${created.code}"
+                    else "Recovery code created: ${created.code}"
+                )
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not generate recovery code."))
             }
@@ -1247,6 +1489,195 @@ class EmberViewModel(
             _isBusy.value = false
             res.onSuccess { _events.tryEmit("Recovery code revoked.") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not revoke code.")) }
+        }
+    }
+
+    fun hasPasswordAuthProvider(): Boolean =
+        Firebase.auth.currentUser?.providerData?.any { it.providerId == "password" } == true
+
+    fun submitPasswordResetRequest(
+        contact: String,
+        onResult: (Result<String>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val profileName = currentProfileOrDefault().displayName
+            val res = repository.submitPasswordResetRequest(profileName, contact)
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") {
+                        "تم إرسال طلب كود التعيين للأدمن — هيراجع الطلب ويبعتلك الكود."
+                    } else {
+                        "Reset code request sent to Admin."
+                    }
+                )
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not send reset request."))
+            }
+            onResult(res)
+        }
+    }
+
+    fun changePasswordWithOldPassword(
+        oldPassword: String,
+        newPassword: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val cleanOld = oldPassword.trim()
+        val cleanNew = newPassword.trim()
+        val user = Firebase.auth.currentUser
+        if (user == null) {
+            onResult(Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً.")))
+            return
+        }
+        if (!hasPasswordAuthProvider()) {
+            onResult(
+                Result.failure(
+                    IllegalStateException(
+                        if (lastLanguageCode == "ar") {
+                            "حسابك مسجل بدخول Google فقط — كلمة المرور تُدار من حساب Google. تقدر تستخدم تبويب (كود التعيين من الأدمن) أو إرسال رابط لإيميلك."
+                        } else {
+                            "This account uses Google Sign-In only. Manage your password in Google or use an Admin reset code."
+                        }
+                    )
+                )
+            )
+            return
+        }
+        if (cleanOld.isEmpty() || cleanNew.length < 6) {
+            onResult(
+                Result.failure(
+                    IllegalArgumentException(
+                        if (lastLanguageCode == "ar") "أدخل كلمة المرور القديمة وكلمة مرور جديدة 6 أحرف على الأقل."
+                        else "Enter your old password and a new password (6+ characters)."
+                    )
+                )
+            )
+            return
+        }
+        val email = user.email.orEmpty()
+        if (email.isBlank()) {
+            onResult(Result.failure(IllegalStateException("لا يوجد بريد إلكتروني مرتبط بهذا الحساب.")))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val credential = EmailAuthProvider.getCredential(email, cleanOld)
+                user.reauthenticate(credential).await()
+                user.updatePassword(cleanNew).await()
+                val msg = if (lastLanguageCode == "ar") "تم تحديث كلمة المرور بنجاح ✓" else "Password updated successfully ✓"
+                _events.tryEmit(msg)
+                onResult(Result.success(msg))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult(
+                    Result.failure(
+                        IllegalStateException(
+                            if (lastLanguageCode == "ar") "كلمة المرور القديمة غير صحيحة أو تعذّر التحديث."
+                            else (e.localizedMessage ?: "Could not update password.")
+                        )
+                    )
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun resetPasswordWithAdminCode(
+        code: String,
+        contact: String,
+        newPassword: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val cleanNew = newPassword.trim()
+        val user = Firebase.auth.currentUser
+        if (user == null) {
+            onResult(Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً.")))
+            return
+        }
+        if (cleanNew.length < 6) {
+            onResult(
+                Result.failure(
+                    IllegalArgumentException(
+                        if (lastLanguageCode == "ar") "كلمة المرور الجديدة لازم تكون 6 أحرف على الأقل."
+                        else "New password must be at least 6 characters."
+                    )
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val redeemRes = repository.redeemRecoveryCode(code, contact)
+            if (redeemRes.isFailure) {
+                _isBusy.value = false
+                onResult(Result.failure(redeemRes.exceptionOrNull() ?: IllegalStateException("كود التعيين غير صالح.")))
+                return@launch
+            }
+            if (!hasPasswordAuthProvider()) {
+                _isBusy.value = false
+                val honestMsg = if (lastLanguageCode == "ar") {
+                    "تم التحقق من كود الأدمن واستهلاكه بنجاح ✓ — حسابك مرتبط بدخول Google فقط حالياً، لذلك تغيير كلمة المرور الفعلي يتم تلقائياً بمجرد تفعيل/ربط دخول البريد وكلمة المرور في Firebase أو عبر Google."
+                } else {
+                    "Admin code verified and redeemed ✓ — your account currently uses Google Sign-In only, so password updates apply directly once Email/Password is linked in Firebase or via Google."
+                }
+                _events.tryEmit(honestMsg)
+                onResult(Result.success(honestMsg))
+                return@launch
+            }
+            try {
+                user.updatePassword(cleanNew).await()
+                val msg = if (lastLanguageCode == "ar") {
+                    "تم التحقق من الكود وتحديث كلمة المرور الجديدة بنجاح ✓"
+                } else {
+                    "Admin code verified and your password was updated ✓"
+                }
+                _events.tryEmit(msg)
+                onResult(Result.success(msg))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult(
+                    Result.failure(
+                        IllegalStateException(
+                            if (lastLanguageCode == "ar") {
+                                "تم التحقق من الكود لكن Firebase طلب إعادة تسجيل الدخول قبل تحديث كلمة المرور."
+                            } else {
+                                "Code verified, please re-authenticate before updating password."
+                            }
+                        )
+                    )
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun sendPasswordResetEmailLink(onResult: (Result<String>) -> Unit) {
+        val email = Firebase.auth.currentUser?.email?.takeIf { it.isNotBlank() } ?: userEmail
+        if (email.isBlank()) {
+            onResult(Result.failure(IllegalArgumentException("لا يوجد بريد إلكتروني مسجل.")))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                Firebase.auth.sendPasswordResetEmail(email).await()
+                val msg = if (lastLanguageCode == "ar") "تم إرسال رابط تعيين كلمة المرور إلى $email" else "Password reset email sent to $email"
+                _events.tryEmit(msg)
+                onResult(Result.success(msg))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

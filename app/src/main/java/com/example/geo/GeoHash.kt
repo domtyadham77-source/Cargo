@@ -164,19 +164,8 @@ object GeoHash {
         return GeoBounds(latMin, latMax, lngMin, lngMax)
     }
 
-    // Center fallback & curated Cairo landmarks shown before GPS arrives or while offline.
-    val DEFAULT_CITY_CENTER = LatLng(30.0444, 31.2357)
+    // Active operating hub & curated landmarks inside El-Mostakbal, El Shorouk, and Obour.
+    val DEFAULT_CITY_CENTER = ServiceArea.PRIMARY_HUB
 
-    val CITY_LANDMARKS = listOf(
-        CityPlace("tahrir_sq", "Tahrir Square", "Downtown Cairo", 30.0444, 31.2357),
-        CityPlace("citystars", "Citystars Mall", "Nasr City, Cairo", 30.0729, 31.3456),
-        CityPlace("zamalek_club", "Zamalek Island", "26th of July Corridor", 30.0609, 31.2197),
-        CityPlace("cairo_airport", "Cairo Airport T3", "International Terminal", 30.1127, 31.4000),
-        CityPlace("maadi_degla", "Maadi Degla", "Road 9 & Degla Square", 29.9602, 31.2569),
-        CityPlace("new_cairo_5th", "Fifth Settlement", "90th Street, New Cairo", 30.0258, 31.4748),
-        CityPlace("mohandessin", "Mohandessin", "Gameat El Dewal St", 30.0561, 31.2010),
-        CityPlace("heliopolis_korba", "Korba, Heliopolis", "Baghdad St Plaza", 30.0908, 31.3249),
-        CityPlace("giza_pyramids", "Giza Pyramids", "Al Haram Entrance", 29.9792, 31.1342),
-        CityPlace("dokki_sq", "Dokki Square", "Tahrir St, Giza", 30.0383, 31.2121)
-    )
+    val CITY_LANDMARKS: List<CityPlace> = ServiceArea.SERVICE_AREA_LANDMARKS
 }

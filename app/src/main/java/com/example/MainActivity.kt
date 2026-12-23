@@ -25,6 +25,7 @@ import com.example.data.CaptainDocsStore
 import com.example.data.EmberRepository
 import com.example.data.LocationTracker
 import com.example.data.RolePreferences
+import com.example.geo.ServiceArea
 import com.example.ui.EmberAppShell
 import com.example.ui.EmberViewModel
 import com.example.ui.i18n.AppLanguage
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        ServiceArea.loadBuildings(this)
         setContent {
             EmberGoTheme {
                 EmberRootContent()

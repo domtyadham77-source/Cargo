@@ -4,8 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -135,5 +137,43 @@ class CaptainDocsStore(context: Context) {
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    suspend fun encodeVehiclePhotoFromUri(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input)
+            } ?: throw IllegalStateException("Could not read selected vehicle image.")
+            encodeVehiclePhotoBitmap(raw)
+        }
+    }
+
+    fun encodeVehiclePhotoBitmap(source: Bitmap): String {
+        var maxDim = 320
+        val qualities = listOf(62, 50, 38, 28)
+        while (maxDim >= 180) {
+            val scaled = scaleDown(source, maxDim)
+            for (q in qualities) {
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                val uri = "data:image/jpeg;base64,$b64"
+                if (uri.length <= 38_000) return uri
+            }
+            maxDim -= 70
+        }
+        throw IllegalStateException("Image is too large even after compression.")
+    }
+
+    companion object {
+        fun decodeDataUriBitmap(dataUri: String?): Bitmap? {
+            if (dataUri.isNullOrBlank() || !dataUri.startsWith("data:image/")) return null
+            val comma = dataUri.indexOf(',')
+            if (comma <= 0 || comma >= dataUri.length - 1) return null
+            return runCatching {
+                val bytes = Base64.decode(dataUri.substring(comma + 1), Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
     }
 }

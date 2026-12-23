@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,17 +24,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -45,8 +63,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,38 +74,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.rounded.AccessTime
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Route
-import androidx.compose.material.icons.rounded.TwoWheeler
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.text.style.TextAlign
+import com.example.data.LastRideSnapshot
+import com.example.data.OFFER_DURATION_MS
 import com.example.data.OfferSortMode
+import com.example.data.PaymentMethod
 import com.example.data.Ride
 import com.example.data.RideOffer
 import com.example.data.RideStatus
 import com.example.data.VehicleType
 import com.example.geo.CityPlace
 import com.example.geo.GeoHash
-import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import com.example.ui.RideDraft
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CancelReasonDialog
 import com.example.ui.components.EmberOutlinedButton
 import com.example.ui.components.EmberPrimaryButton
 import com.example.ui.components.MapPickTarget
+import com.example.ui.components.PaymentMethodBadge
 import com.example.ui.components.RatingInline
 import com.example.ui.components.RouteSummaryBlock
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VehiclePhotoThumb
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
@@ -99,8 +117,10 @@ import com.example.ui.theme.SignalAmberContainer
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
-
-import com.example.ui.i18n.LocalAppLanguage
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun RiderFlowSheet(
@@ -111,11 +131,19 @@ fun RiderFlowSheet(
     nearbyDriverCount: Int,
     unreadChatCount: Int,
     isBusy: Boolean,
+    currentAccountName: String = "",
+    homePlace: CityPlace? = null,
+    workPlace: CityPlace? = null,
+    lastRideSnapshot: LastRideSnapshot? = null,
     placeSearchResults: List<CityPlace> = emptyList(),
     isSearchingPlaces: Boolean = false,
     onUpdatePickup: (CityPlace) -> Unit,
     onUpdateDropoff: (CityPlace) -> Unit,
     onSelectVehicleType: (VehicleType) -> Unit = {},
+    onSelectPaymentMethod: (PaymentMethod) -> Unit = {},
+    onSaveHomePlace: (CityPlace) -> Unit = {},
+    onSaveWorkPlace: (CityPlace) -> Unit = {},
+    onRebookLastRide: () -> Unit = {},
     onSearchPlaces: (String) -> Unit = {},
     onClearPlaceSearch: () -> Unit = {},
     onPickOnMap: (MapPickTarget) -> Unit = {},
@@ -129,13 +157,17 @@ fun RiderFlowSheet(
     onDeclineOffer: (RideOffer) -> Unit,
     onMarkRiderComing: (String) -> Unit = {},
     onOpenChat: () -> Unit,
-    onCancelRide: () -> Unit,
+    onCancelRide: (accountName: String, reason: String) -> Unit,
     onSubmitRating: (String, Int) -> Unit,
     onDismissCompleted: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAr = LocalAppLanguage.current.isRtl
     var pickingPickup by remember { mutableStateOf(false) }
     var pickingDropoff by remember { mutableStateOf(false) }
+    var pickingHome by remember { mutableStateOf(false) }
+    var pickingWork by remember { mutableStateOf(false) }
+    var showCancelDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -149,14 +181,27 @@ fun RiderFlowSheet(
                 draft = draft,
                 nearbyDriverCount = nearbyDriverCount,
                 isBusy = isBusy,
+                homePlace = homePlace,
+                workPlace = workPlace,
+                lastRideSnapshot = lastRideSnapshot,
                 onPickPickup = { pickingPickup = true },
                 onPickDropoff = { pickingDropoff = true },
+                onUseOrSetHome = {
+                    if (homePlace != null) onUpdateDropoff(homePlace) else pickingHome = true
+                },
+                onEditHome = { pickingHome = true },
+                onUseOrSetWork = {
+                    if (workPlace != null) onUpdateDropoff(workPlace) else pickingWork = true
+                },
+                onEditWork = { pickingWork = true },
+                onRebookLastRide = onRebookLastRide,
                 onSwap = {
                     val oldP = draft.pickup
                     onUpdatePickup(draft.dropoff)
                     onUpdateDropoff(oldP)
                 },
                 onSelectVehicleType = onSelectVehicleType,
+                onSelectPaymentMethod = onSelectPaymentMethod,
                 onAdjustFare = onAdjustDraftFare,
                 onUpdateNote = onUpdateDraftNote,
                 onRequestRide = onRequestRide
@@ -174,7 +219,7 @@ fun RiderFlowSheet(
                 onSelectSort = onSelectSort,
                 onAcceptOffer = onAcceptOffer,
                 onDeclineOffer = onDeclineOffer,
-                onCancel = onCancelRide
+                onCancel = { showCancelDialog = true }
             )
 
             RideStatus.MATCHED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS -> RiderActiveTripContent(
@@ -184,7 +229,7 @@ fun RiderFlowSheet(
                 isBusy = isBusy,
                 onMarkComing = { onMarkRiderComing(activeRide.id) },
                 onOpenChat = onOpenChat,
-                onCancel = onCancelRide
+                onCancel = { showCancelDialog = true }
             )
 
             RideStatus.COMPLETED -> RiderCompletedContent(
@@ -199,9 +244,22 @@ fun RiderFlowSheet(
         }
     }
 
+    if (showCancelDialog) {
+        CancelReasonDialog(
+            defaultAccountName = currentAccountName,
+            isAr = isAr,
+            isBusy = isBusy,
+            onConfirm = { name, reason ->
+                showCancelDialog = false
+                onCancelRide(name, reason)
+            },
+            onDismiss = { showCancelDialog = false }
+        )
+    }
+
     if (pickingPickup) {
         PlacePickerDialog(
-            title = "Choose Pickup",
+            title = if (isAr) "اختر مكان الركوب" else "Choose Pickup",
             selectedId = draft.pickup.id,
             showUseMyLocation = true,
             searchResults = placeSearchResults,
@@ -230,7 +288,7 @@ fun RiderFlowSheet(
     }
     if (pickingDropoff) {
         PlacePickerDialog(
-            title = "Choose Destination",
+            title = if (isAr) "اختر الوجهة" else "Choose Destination",
             selectedId = draft.dropoff.id,
             showUseMyLocation = false,
             searchResults = placeSearchResults,
@@ -253,6 +311,64 @@ fun RiderFlowSheet(
             }
         )
     }
+    if (pickingHome) {
+        PlacePickerDialog(
+            title = if (isAr) "حدد مكان البيت" else "Set Home Location",
+            selectedId = homePlace?.id.orEmpty(),
+            showUseMyLocation = true,
+            searchResults = placeSearchResults,
+            isSearching = isSearchingPlaces,
+            onSearch = onSearchPlaces,
+            onUseMyLocation = {
+                onClearPlaceSearch()
+                pickingHome = false
+                onPickOnMap(MapPickTarget.PICKUP)
+            },
+            onPickOnMap = {
+                onClearPlaceSearch()
+                pickingHome = false
+                onPickOnMap(MapPickTarget.DROPOFF)
+            },
+            onSelect = {
+                onClearPlaceSearch()
+                onSaveHomePlace(it)
+                pickingHome = false
+            },
+            onDismiss = {
+                onClearPlaceSearch()
+                pickingHome = false
+            }
+        )
+    }
+    if (pickingWork) {
+        PlacePickerDialog(
+            title = if (isAr) "حدد مكان الشغل" else "Set Work Location",
+            selectedId = workPlace?.id.orEmpty(),
+            showUseMyLocation = true,
+            searchResults = placeSearchResults,
+            isSearching = isSearchingPlaces,
+            onSearch = onSearchPlaces,
+            onUseMyLocation = {
+                onClearPlaceSearch()
+                pickingWork = false
+                onPickOnMap(MapPickTarget.PICKUP)
+            },
+            onPickOnMap = {
+                onClearPlaceSearch()
+                pickingWork = false
+                onPickOnMap(MapPickTarget.DROPOFF)
+            },
+            onSelect = {
+                onClearPlaceSearch()
+                onSaveWorkPlace(it)
+                pickingWork = false
+            },
+            onDismiss = {
+                onClearPlaceSearch()
+                pickingWork = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -260,10 +376,19 @@ private fun RiderPlanContent(
     draft: RideDraft,
     nearbyDriverCount: Int,
     isBusy: Boolean,
+    homePlace: CityPlace?,
+    workPlace: CityPlace?,
+    lastRideSnapshot: LastRideSnapshot?,
     onPickPickup: () -> Unit,
     onPickDropoff: () -> Unit,
+    onUseOrSetHome: () -> Unit,
+    onEditHome: () -> Unit,
+    onUseOrSetWork: () -> Unit,
+    onEditWork: () -> Unit,
+    onRebookLastRide: () -> Unit,
     onSwap: () -> Unit,
     onSelectVehicleType: (VehicleType) -> Unit,
+    onSelectPaymentMethod: (PaymentMethod) -> Unit,
     onAdjustFare: (Double) -> Unit,
     onUpdateNote: (String) -> Unit,
     onRequestRide: () -> Unit
@@ -291,7 +416,8 @@ private fun RiderPlanContent(
                 text = if (nearbyDriverCount > 0) {
                     if (isAr) "$nearbyDriverCount كابتن متاح قريب منك" else "$nearbyDriverCount captains online nearby"
                 } else {
-                    if (isAr) "وصول متوقع $arrivalTimeText · كاش" else "Arrival ~$arrivalTimeText · Cash"
+                    val payText = if (isAr) draft.paymentMethod.labelAr else draft.paymentMethod.labelEn
+                    if (isAr) "وصول متوقع $arrivalTimeText · $payText" else "Arrival ~$arrivalTimeText · $payText"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -308,6 +434,58 @@ private fun RiderPlanContent(
                 containerColor = CoalElevated,
                 contentColor = EmberOrangeGlow
             )
+        }
+    }
+
+    // Quick Saved Places: Home / Work / Rebook Last Ride
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SavedPlaceChip(
+            icon = Icons.Rounded.Home,
+            label = homePlace?.name?.take(14) ?: (if (isAr) "حدد البيت" else "Set Home"),
+            saved = homePlace != null,
+            testTag = "quick_place_home",
+            onClick = onUseOrSetHome,
+            onEdit = onEditHome
+        )
+        SavedPlaceChip(
+            icon = Icons.Rounded.Work,
+            label = workPlace?.name?.take(14) ?: (if (isAr) "حدد الشغل" else "Set Work"),
+            saved = workPlace != null,
+            testTag = "quick_place_work",
+            onClick = onUseOrSetWork,
+            onEdit = onEditWork
+        )
+        if (lastRideSnapshot != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CoalCard,
+                border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f)),
+                onClick = onRebookLastRide,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("quick_rebook_last")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Replay, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (isAr) "آخر مشوار" else "Last Ride",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmberOrangeGlow,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 
@@ -359,7 +537,7 @@ private fun RiderPlanContent(
         }
     }
 
-    // Screenshot-inspired side-by-side Car vs Motorcycle cards
+    // Side-by-side Car vs Motorcycle cards
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -384,6 +562,49 @@ private fun RiderPlanContent(
             modifier = Modifier.weight(1f),
             onClick = { onSelectVehicleType(VehicleType.MOTORCYCLE) }
         )
+    }
+
+    // Payment Method Selector: Cash / InstaPay / Vodafone Cash
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PaymentMethod.entries.forEach { method ->
+            val selected = draft.paymentMethod == method
+            val label = if (isAr) method.labelAr else method.labelEn
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) EmberOrangeContainer else CoalCard,
+                border = BorderStroke(1.2.dp, if (selected) EmberOrange else CoalBorder),
+                onClick = { onSelectPaymentMethod(method) },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("payment_method_${method.name.lowercase()}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (method == PaymentMethod.CASH) Icons.Rounded.Payments else Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = label,
+                        tint = if (selected) EmberOrangeGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 
     // Screenshot-inspired Fare Bidding Stepper Bar
@@ -488,6 +709,68 @@ private fun RiderPlanContent(
         modifier = Modifier.fillMaxWidth(),
         onClick = onRequestRide
     )
+}
+
+@Composable
+private fun SavedPlaceChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    saved: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    onEdit: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (saved) SignalGreenContainer.copy(alpha = 0.72f) else CoalCard,
+        border = BorderStroke(1.dp, if (saved) SignalGreen.copy(alpha = 0.65f) else CoalBorder),
+        modifier = Modifier.heightIn(min = 48.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onClick)
+                    .testTag(testTag)
+                    .padding(end = 6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (saved) SignalGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (saved) SignalGreen else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (saved) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("${testTag}_edit")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit $label",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -710,7 +993,7 @@ private fun RiderBiddingContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "$vehicleLabel · ${"%.1f".format(ride.distanceKm)} ${if (isAr) "كم" else "km"} · ${if (isAr) "كاش" else "Cash"}",
+                            text = "$vehicleLabel · ${"%.1f".format(ride.distanceKm)} ${if (isAr) "كم" else "km"} · ${if (isAr) ride.paymentMethodEnum.labelAr else ride.paymentMethodEnum.labelEn}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -817,84 +1100,236 @@ private fun DriverOfferCard(
 ) {
     val isAr = LocalAppLanguage.current.isRtl
     val matchesBudget = offer.offerPrice <= riderBudget + 0.01
+
+    // Live 30s countdown progress bar matching inDrive offer card
+    var nowMillis by remember(offer.id, offer.expiresAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(offer.id, offer.expiresAtMillis) {
+        if (offer.expiresAtMillis > 0L) {
+            while (true) {
+                val cur = System.currentTimeMillis()
+                nowMillis = cur
+                if (cur >= offer.expiresAtMillis) break
+                delay(150L)
+            }
+        }
+    }
+    val hasExpiry = offer.expiresAtMillis > 0L
+    val remainingMs = if (hasExpiry) (offer.expiresAtMillis - nowMillis).coerceAtLeast(0L) else OFFER_DURATION_MS
+    val remainingSec = ((remainingMs + 999L) / 1000L).toInt()
+    val progress = if (hasExpiry) (remainingMs.toFloat() / OFFER_DURATION_MS.toFloat()).coerceIn(0f, 1f) else 1f
+    val isExpired = hasExpiry && remainingMs <= 0L
+
+    val vehicleLabel = if (isAr) offer.vehicleTypeEnum.labelAr else offer.vehicleTypeEnum.labelEn
+
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = CoalCard,
+        shape = RoundedCornerShape(20.dp),
+        color = CoalCard.copy(alpha = if (isExpired) 0.55f else 1f),
         border = BorderStroke(
-            width = if (matchesBudget) 1.5.dp else 1.dp,
-            color = if (matchesBudget) SignalGreen.copy(alpha = 0.65f) else CoalBorder
+            width = if (matchesBudget && !isExpired) 1.5.dp else 1.dp,
+            color = when {
+                isExpired -> CoalBorder
+                matchesBudget -> SignalGreen.copy(alpha = 0.7f)
+                else -> CoalBorder
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("offer_card_${offer.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Top badges: Vehicle type + match tag
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = EmberOrangeContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (offer.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
+                            contentDescription = vehicleLabel,
+                            tint = EmberOrangeGlow,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = vehicleLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmberOrangeGlow,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                StatusPill(
+                    text = when {
+                        isExpired -> if (isAr) "انتهت المدة" else "Expired"
+                        matchesBudget -> if (isAr) "نفس عرضك" else "Matches Offer"
+                        else -> if (isAr) "عرض بديل" else "Counter-Offer"
+                    },
+                    containerColor = when {
+                        isExpired -> CoalElevated
+                        matchesBudget -> SignalGreenContainer
+                        else -> SignalAmberContainer
+                    },
+                    contentColor = when {
+                        isExpired -> MaterialTheme.colorScheme.onSurfaceVariant
+                        matchesBudget -> SignalGreen
+                        else -> SignalAmber
+                    }
+                )
+            }
+
+            // Middle row: Captain avatar + Name/Rating/Rides/Car + Right ETA/km
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AvatarBadge(name = offer.driverName, photoUrl = offer.driverPhotoUrl, accentRing = matchesBudget)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                AvatarBadge(name = offer.driverName, photoUrl = offer.driverPhotoUrl, size = 48.dp, accentRing = matchesBudget && !isExpired)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = offer.driverName,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        RatingInline(offer.driverRating)
+                        Icon(Icons.Rounded.Star, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = buildString {
+                                append("%.2f".format(offer.driverRating))
+                                if (offer.driverTripsCount > 0L) {
+                                    append(if (isAr) " (${offer.driverTripsCount})" else " (${offer.driverTripsCount} rides)")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                     Text(
-                        text = "${offer.vehicleSummary} · ${offer.vehiclePlate}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = listOf(offer.vehicleSummary, offer.vehiclePlate).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (offer.driverWalletNumber.isNotBlank()) {
+                        Text(
+                            text = if (isAr) "محفظة/إنستاباي: ${offer.driverWalletNumber}" else "Wallet: ${offer.driverWalletNumber}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmberOrangeGlow,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+                Spacer(Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "${"%.0f".format(offer.offerPrice)} $currencyLabel",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (matchesBudget) SignalGreen else EmberOrangeGlow,
+                        text = if (isAr) "${offer.etaMinutes} د" else "${offer.etaMinutes} min.",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isAr) "على بعد ${offer.etaMinutes} د" else "${offer.etaMinutes} min away",
+                        text = "${"%.1f".format(offer.distanceToPickupKm)} ${if (isAr) "كم" else "km"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
+            // Price row + Vehicle Photo thumbnail (if uploaded)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$currencyLabel ${"%.0f".format(offer.offerPrice)}",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                VehiclePhotoThumb(
+                    vehiclePhotoData = offer.vehiclePhotoData,
+                    vehicleType = offer.vehicleTypeEnum,
+                    width = 88.dp,
+                    height = 54.dp
+                )
+            }
+
+            // Action Buttons: Decline | Accept with shrinking 30s countdown fill bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusPill(
-                    text = if (matchesBudget) (if (isAr) "نفس عرضك" else "Matches Offer") else (if (isAr) "عرض بديل" else "Counter-Offer"),
-                    containerColor = if (matchesBudget) SignalGreenContainer else SignalAmberContainer,
-                    contentColor = if (matchesBudget) SignalGreen else SignalAmber
-                )
-                Spacer(Modifier.weight(1f))
-                EmberOutlinedButton(
-                    text = if (isAr) "رفض" else "Decline",
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CoalElevated,
+                    border = BorderStroke(1.dp, CoalBorder),
+                    enabled = !isBusy,
                     onClick = onDecline,
-                    enabled = !isBusy,
-                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    testTag = "decline_offer_${offer.id}"
-                )
-                EmberPrimaryButton(
-                    text = if (isAr) "قبول" else "Accept",
-                    onClick = onAccept,
-                    enabled = !isBusy,
-                    containerColor = EmberOrange,
-                    testTag = "accept_offer_${offer.id}"
-                )
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .height(48.dp)
+                        .testTag("decline_offer_${offer.id}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (isAr) "رفض" else "Decline",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isExpired) CoalElevated else SignalGreen.copy(alpha = 0.35f))
+                        .clickable(enabled = !isBusy && !isExpired, onClick = onAccept)
+                        .testTag("accept_offer_${offer.id}")
+                ) {
+                    if (!isExpired) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress)
+                                .background(SignalGreen)
+                                .align(Alignment.CenterStart)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when {
+                                isExpired -> if (isAr) "انتهت المدة" else "Expired"
+                                hasExpiry -> if (isAr) "قبول (${remainingSec}ث)" else "Accept (${remainingSec}s)"
+                                else -> if (isAr) "قبول" else "Accept"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (isExpired) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF0A240E),
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
             }
         }
     }
@@ -986,44 +1421,190 @@ private fun RiderActiveTripContent(
 
             TripStatusStepper(ride.statusEnum)
 
-            // Driver Card with Plate pill
+            val context = LocalContext.current
+            val clipboard = LocalClipboardManager.current
+
+            // Driver Card with Photo, Car Photo, Color, Rating, Trips, Wallet & Plate pill
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = CoalElevated,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AvatarBadge(name = ride.driverName, photoUrl = ride.driverPhotoUrl, size = 48.dp, accentRing = true)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = ride.driverName.ifBlank { if (isAr) "الكابتن" else "Assigned Captain" },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = ride.vehicleSummary.ifBlank { if (isAr) ride.vehicleTypeEnum.labelAr else ride.vehicleTypeEnum.labelEn },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AvatarBadge(name = ride.driverName, photoUrl = ride.driverPhotoUrl, size = 48.dp, accentRing = true)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = ride.driverName.ifBlank { if (isAr) "الكابتن" else "Assigned Captain" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "%.1f".format(ride.driverRatingAvg),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = ride.vehicleSummary.ifBlank { if (isAr) ride.vehicleTypeEnum.labelAr else ride.vehicleTypeEnum.labelEn },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (ride.vehiclePlate.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SignalAmberContainer,
+                                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.6f))
+                                ) {
+                                    Text(
+                                        text = ride.vehiclePlate,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SignalAmber,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        VehiclePhotoThumb(
+                            vehiclePhotoData = ride.driverVehiclePhotoData,
+                            vehicleType = ride.vehicleTypeEnum,
+                            width = 82.dp,
+                            height = 54.dp
                         )
                     }
-                    if (ride.vehiclePlate.isNotBlank()) {
+
+                    // Payment method & Captain Wallet / InstaPay row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
+                        if (ride.driverWalletNumber.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = CoalCard,
+                                border = BorderStroke(1.dp, CoalBorder),
+                                onClick = { clipboard.setText(AnnotatedString(ride.driverWalletNumber)) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy wallet", tint = EmberOrangeGlow, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = ride.driverWalletNumber,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmberOrangeGlow,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Direct Call / WhatsApp / Share Trip Safety Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (ride.driverPhone.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = CoalCard,
+                                border = BorderStroke(1.dp, CoalBorder),
+                                onClick = {
+                                    val dialUri = Uri.parse("tel:${ride.driverPhone.filter { it.isDigit() || it == '+' }}")
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, dialUri)) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("rider_call_captain_button")
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Call, contentDescription = "Call", tint = SignalGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (isAr) "اتصال" else "Call", style = MaterialTheme.typography.labelMedium, color = SignalGreen, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SignalGreenContainer,
+                                border = BorderStroke(1.dp, SignalGreen.copy(alpha = 0.55f)),
+                                onClick = {
+                                    val digits = ride.driverPhone.filter { it.isDigit() }
+                                    val waDigits = if (digits.startsWith("0")) "2$digits" else digits
+                                    val waUri = Uri.parse("https://wa.me/$waDigits")
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, waUri)) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("rider_whatsapp_captain_button")
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ChatBubble, contentDescription = "WhatsApp", tint = SignalGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (isAr) "واتساب" else "WhatsApp", style = MaterialTheme.typography.labelMedium, color = SignalGreen, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SignalAmberContainer,
-                            border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.6f))
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmberOrangeContainer,
+                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.55f)),
+                            onClick = {
+                                val lat = ride.driverLat ?: ride.pickupLat
+                                val lng = ride.driverLng ?: ride.pickupLng
+                                val mapLink = "https://maps.google.com/?q=$lat,$lng"
+                                val shareText = if (isAr) {
+                                    "أنا في رحلة مع كار جو\nالكابتن: ${ride.driverName}\nالمركبة: ${ride.vehicleSummary} · لوحة: ${ride.vehiclePlate}\nمن: ${ride.pickupName} إلى: ${ride.dropoffName}\nالموقع المباشر: $mapLink"
+                                } else {
+                                    "I'm on a Cargo ride\nCaptain: ${ride.driverName}\nVehicle: ${ride.vehicleSummary} · Plate: ${ride.vehiclePlate}\nRoute: ${ride.pickupName} -> ${ride.dropoffName}\nLive Location: $mapLink"
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(sendIntent, if (isAr) "مشاركة الرحلة" else "Share Trip")) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("rider_share_trip_button")
                         ) {
-                            Text(
-                                text = ride.vehiclePlate,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SignalAmber,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Share Trip", tint = EmberOrangeGlow, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (isAr) "مشاركة" else "Share", style = MaterialTheme.typography.labelMedium, color = EmberOrangeGlow, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -1097,7 +1678,7 @@ private fun RiderActiveTripContent(
                 )
                 TripMetricTile(
                     icon = Icons.Rounded.Payments,
-                    label = if (isAr) "السعر · كاش" else "Fare · Cash",
+                    label = if (isAr) "الدفع · ${ride.paymentMethodEnum.labelAr}" else "Fare · ${ride.paymentMethodEnum.labelEn}",
                     value = "${"%.0f".format(ride.displayFare)} $currencyLabel",
                     accentColor = SignalGreen,
                     modifier = Modifier.weight(1f)
@@ -1265,7 +1846,7 @@ fun TripStatusStepper(status: RideStatus) {
 }
 
 @Composable
-private fun PlacePickerDialog(
+fun PlacePickerDialog(
     title: String,
     selectedId: String,
     showUseMyLocation: Boolean,
@@ -1385,8 +1966,8 @@ private fun PlacePickerDialog(
                     }
                 }
 
-                val listToShow = if (query.trim().length >= 2 && searchResults.isNotEmpty()) searchResults else GeoHash.CITY_LANDMARKS
-                val sectionLabel = if (query.trim().length >= 2 && searchResults.isNotEmpty()) strings.searchResults else strings.quickLandmarks
+                val listToShow = if (query.trim().isNotEmpty() && searchResults.isNotEmpty()) searchResults else GeoHash.CITY_LANDMARKS
+                val sectionLabel = if (query.trim().isNotEmpty() && searchResults.isNotEmpty()) strings.searchResults else strings.quickLandmarks
                 Text(
                     text = sectionLabel,
                     style = MaterialTheme.typography.labelMedium,

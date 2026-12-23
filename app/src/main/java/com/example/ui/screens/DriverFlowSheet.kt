@@ -43,7 +43,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,17 +61,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.OFFER_DURATION_MS
 import com.example.data.Ride
 import com.example.data.RideStatus
 import com.example.data.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CancelReasonDialog
 import com.example.ui.components.EmberOutlinedButton
 import com.example.ui.components.EmberPrimaryButton
+import com.example.ui.components.PaymentMethodBadge
 import com.example.ui.components.RouteSummaryBlock
 import com.example.ui.components.StatusPill
 import com.example.ui.i18n.LocalAppStrings
 import com.example.data.VehicleType
 import com.example.ui.i18n.LocalAppLanguage
+import kotlinx.coroutines.delay
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -95,17 +101,19 @@ fun DriverFlowSheet(
     activeRide: Ride?,
     unreadChatCount: Int,
     isBusy: Boolean,
+    offerExpiries: Map<String, Long> = emptyMap(),
     onToggleOnline: (Boolean) -> Unit,
     onAcceptAtRiderFare: (Ride) -> Unit = {},
     onSendOffer: (Ride, Double) -> Unit,
     onAdvanceTrip: (Ride) -> Unit,
     onOpenChat: () -> Unit,
-    onCancelRide: () -> Unit,
+    onCancelRide: (accountName: String, reason: String) -> Unit,
     onSubmitRiderRating: (Ride, Int) -> Unit = { _, _ -> },
     onDismissCompleted: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = LocalAppLanguage.current.isRtl
+    var showCancelDialog by remember { mutableStateOf(false) }
     val blockedReason: String? = when {
         profile.accountDisabled -> if (isAr) "تم تعطيل حسابك من قِبل الإدارة." else "Your account has been disabled by Admin."
         profile.isCurrentlyBanned -> if (isAr) "حسابك محظور مؤقتاً — راجع الإدارة." else "Your account is temporarily suspended."
@@ -143,8 +151,20 @@ fun DriverFlowSheet(
                 isBusy = isBusy,
                 onAdvance = { onAdvanceTrip(activeRide) },
                 onOpenChat = onOpenChat,
-                onCancel = onCancelRide
+                onCancel = { showCancelDialog = true }
             )
+            if (showCancelDialog) {
+                CancelReasonDialog(
+                    defaultAccountName = profile.displayName,
+                    isAr = isAr,
+                    isBusy = isBusy,
+                    onConfirm = { accountName, reason ->
+                        showCancelDialog = false
+                        onCancelRide(accountName, reason)
+                    },
+                    onDismiss = { showCancelDialog = false }
+                )
+            }
             return@Column
         }
 
@@ -180,6 +200,41 @@ fun DriverFlowSheet(
                         )
                         Text(
                             text = blockedReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+        } else if (profile.subscriptionExpiresSoon) {
+            val daysLeft = profile.subscriptionDaysLeft
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SignalAmberContainer,
+                border = BorderStroke(1.dp, SignalAmber),
+                modifier = Modifier.fillMaxWidth().testTag("captain_sub_expiring_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = SignalAmber,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (isAr) "تنبيه قرب انتهاء الاشتراك" else "Subscription Expiring Soon",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isAr) "باقي $daysLeft يوم على انتهاء اشتراكك — تواصل مع الإدارة للتجديد قبل التوقف."
+                            else "$daysLeft day(s) left before your subscription expires. Contact Admin to renew.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
                         )
@@ -319,6 +374,7 @@ fun DriverFlowSheet(
                     ride = ride,
                     currencyLabel = currencyLabel,
                     isBusy = isBusy,
+                    offerExpiresAtMillis = offerExpiries[ride.id] ?: 0L,
                     onAcceptAtRiderFare = { onAcceptAtRiderFare(ride) },
                     onSendOffer = { price -> onSendOffer(ride, price) }
                 )
@@ -332,6 +388,7 @@ private fun DriverRadarRideCard(
     ride: Ride,
     currencyLabel: String,
     isBusy: Boolean,
+    offerExpiresAtMillis: Long = 0L,
     onAcceptAtRiderFare: () -> Unit,
     onSendOffer: (Double) -> Unit
 ) {
@@ -339,6 +396,21 @@ private fun DriverRadarRideCard(
     val vehicleLabel = if (isAr) ride.vehicleTypeEnum.labelAr else ride.vehicleTypeEnum.labelEn
     var customExpanded by remember { mutableStateOf(false) }
     var customBidText by remember(ride.id) { mutableStateOf("%.0f".format(ride.suggestedFare)) }
+    var nowMillis by remember(ride.id, offerExpiresAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(ride.id, offerExpiresAtMillis) {
+        if (offerExpiresAtMillis > 0L) {
+            while (true) {
+                val cur = System.currentTimeMillis()
+                nowMillis = cur
+                if (cur >= offerExpiresAtMillis) break
+                delay(500L)
+            }
+        }
+    }
+    val hasSentOffer = offerExpiresAtMillis > 0L
+    val remainingOfferSec = if (hasSentOffer) ((offerExpiresAtMillis - nowMillis + 999L) / 1000L).toInt().coerceAtLeast(0) else 0
+    val offerActive = hasSentOffer && remainingOfferSec > 0
+    val offerExpired = hasSentOffer && remainingOfferSec == 0
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -398,6 +470,27 @@ private fun DriverRadarRideCard(
                 distanceKm = ride.distanceKm,
                 etaMinutes = ride.etaMinutes.toInt()
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
+                if (offerActive) {
+                    StatusPill(
+                        text = if (isAr) "تم إرسال العرض · متبقي ${remainingOfferSec}ث" else "Offer sent · ${remainingOfferSec}s left",
+                        containerColor = SignalAmberContainer,
+                        contentColor = SignalAmber
+                    )
+                } else if (offerExpired) {
+                    StatusPill(
+                        text = if (isAr) "انتهت المدة — ابعت عرض جديد" else "Expired — send new offer",
+                        containerColor = SignalRedContainer,
+                        contentColor = SignalRed
+                    )
+                }
+            }
 
             if (ride.note.isNotBlank()) {
                 Surface(
@@ -588,6 +681,8 @@ private fun DriverActiveTripCard(
                 distanceKm = ride.distanceKm,
                 etaMinutes = ride.etaMinutes.toInt()
             )
+
+            PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
 
             EmberPrimaryButton(
                 text = actionLabel,

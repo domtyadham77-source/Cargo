@@ -1,16 +1,25 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,9 +70,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,6 +121,9 @@ import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
+import com.example.ui.theme.SignalRed
+import com.example.ui.theme.SignalRedContainer
+import kotlinx.coroutines.delay
 
 @Composable
 fun EmberAppShell(
@@ -125,7 +134,12 @@ fun EmberAppShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
-    val snackbarHostState = remember { SnackbarHostState() }
+    var topAlertMessage by remember { mutableStateOf<String?>(null) }
+    var topAlertTick by remember { mutableIntStateOf(0) }
+    val showTopAlert: (String) -> Unit = { msg ->
+        topAlertMessage = msg
+        topAlertTick++
+    }
     val appLanguage = LocalAppLanguage.current
     val strings = LocalAppStrings.current
 
@@ -155,6 +169,7 @@ fun EmberAppShell(
     val adminRides by viewModel.adminRides.collectAsStateWithLifecycle()
     val adminReviews by viewModel.adminReviews.collectAsStateWithLifecycle()
     val adminRecoveryCodes by viewModel.adminRecoveryCodes.collectAsStateWithLifecycle()
+    val adminPasswordResetRequests by viewModel.adminPasswordResetRequests.collectAsStateWithLifecycle()
     val myAdminNotifications by viewModel.myAdminNotifications.collectAsStateWithLifecycle()
     val showAppReviewPrompt by viewModel.showAppReviewPrompt.collectAsStateWithLifecycle()
     val mainRoutePoints by viewModel.mainRoutePoints.collectAsStateWithLifecycle()
@@ -166,6 +181,10 @@ fun EmberAppShell(
     val cameraRecenterTrigger by viewModel.cameraRecenterTrigger.collectAsStateWithLifecycle()
     val placeSearchResults by viewModel.placeSearchResults.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
+    val homePlace by viewModel.homePlace.collectAsStateWithLifecycle()
+    val workPlace by viewModel.workPlace.collectAsStateWithLifecycle()
+    val lastRideSnapshot by viewModel.lastRideSnapshot.collectAsStateWithLifecycle()
+    val driverOfferExpiries by viewModel.driverOfferExpiries.collectAsStateWithLifecycle()
     val visibleTabs = remember(viewModel.isAdmin) {
         if (viewModel.isAdmin) AppTab.entries else AppTab.entries.filter { it != AppTab.ADMIN }
     }
@@ -182,12 +201,28 @@ fun EmberAppShell(
         hasNotificationPermission = granted || CargoNotifier.hasNotificationPermission(context)
     }
 
+    var pendingRideAfterLocation by remember { mutableStateOf(false) }
+    var showEnableGpsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(appLanguage.code) {
+        viewModel.syncLanguageCode(appLanguage.code)
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         viewModel.onLocationPermissionResult(granted)
+        if (granted && !isDeviceLocationEnabled(context)) {
+            showEnableGpsDialog = true
+        }
+        if (granted && pendingRideAfterLocation) {
+            pendingRideAfterLocation = false
+            viewModel.requestRide()
+        } else if (pendingRideAfterLocation) {
+            pendingRideAfterLocation = false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !CargoNotifier.hasNotificationPermission(context)
         ) {
@@ -211,8 +246,13 @@ fun EmberAppShell(
                     Manifest.permission.ACCESS_FINE_LOCATION
                 )
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            if (!isDeviceLocationEnabled(context)) {
+                showEnableGpsDialog = true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -422,13 +462,20 @@ fun EmberAppShell(
                 body = notif.body,
                 notificationIdOffset = notif.id.hashCode()
             )
-            snackbarHostState.showSnackbar("${notif.title}: ${notif.body}")
+            showTopAlert("${notif.title}: ${notif.body}")
         }
     }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+            showTopAlert(msg)
+        }
+    }
+
+    LaunchedEffect(topAlertTick) {
+        if (topAlertMessage != null) {
+            delay(3800L)
+            topAlertMessage = null
         }
     }
 
@@ -470,17 +517,6 @@ fun EmberAppShell(
 
         Scaffold(
             containerColor = CoalVoid,
-            snackbarHost = {
-                SnackbarHost(snackbarHostState) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = CoalCard,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        actionColor = EmberOrangeGlow,
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                }
-            },
             bottomBar = {
                 if (!isExpanded) {
                     NavigationBar(containerColor = CoalSurface, tonalElevation = 0.dp) {
@@ -613,7 +649,18 @@ fun EmberAppShell(
                                             shadowElevation = 4.dp
                                         ) {
                                             IconButton(
-                                                onClick = { viewModel.recenterGps() },
+                                                onClick = {
+                                                    when {
+                                                        !hasLocationPermission -> permissionLauncher.launch(
+                                                            arrayOf(
+                                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                                            )
+                                                        )
+                                                        !isDeviceLocationEnabled(context) -> showEnableGpsDialog = true
+                                                        else -> viewModel.recenterGps()
+                                                    }
+                                                },
                                                 modifier = Modifier.testTag("gps_recenter_button")
                                             ) {
                                                 Icon(
@@ -768,25 +815,55 @@ fun EmberAppShell(
                                         nearbyDriverCount = nearbyDrivers.size,
                                         unreadChatCount = unreadChatCount,
                                         isBusy = isBusy,
+                                        currentAccountName = profile.displayName,
+                                        homePlace = homePlace,
+                                        workPlace = workPlace,
+                                        lastRideSnapshot = lastRideSnapshot,
                                         placeSearchResults = placeSearchResults,
                                         isSearchingPlaces = isSearchingPlaces,
                                         onUpdatePickup = viewModel::updatePickup,
                                         onUpdateDropoff = viewModel::updateDropoff,
                                         onSelectVehicleType = viewModel::selectDraftVehicleType,
+                                        onSelectPaymentMethod = viewModel::selectDraftPaymentMethod,
+                                        onSaveHomePlace = viewModel::saveHomePlace,
+                                        onSaveWorkPlace = viewModel::saveWorkPlace,
+                                        onRebookLastRide = viewModel::rebookLastRide,
                                         onSearchPlaces = { q -> viewModel.searchPlaces(q, appLanguage.code) },
                                         onClearPlaceSearch = viewModel::clearPlaceSearch,
                                         onPickOnMap = viewModel::startMapPick,
                                         onUseCurrentLocationAsPickup = { viewModel.useCurrentLocationAsPickup(appLanguage.code) },
                                         onAdjustDraftFare = viewModel::adjustDraftFare,
                                         onUpdateDraftNote = viewModel::updateDraftNote,
-                                        onRequestRide = viewModel::requestRide,
+                                        onRequestRide = {
+                                            val grantedNow = hasLocationPermission ||
+                                                ContextCompat.checkSelfPermission(
+                                                    context, Manifest.permission.ACCESS_FINE_LOCATION
+                                                ) == PackageManager.PERMISSION_GRANTED ||
+                                                ContextCompat.checkSelfPermission(
+                                                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                            if (grantedNow) {
+                                                viewModel.onLocationPermissionResult(true)
+                                                viewModel.requestRide()
+                                            } else {
+                                                pendingRideAfterLocation = true
+                                                permissionLauncher.launch(
+                                                    arrayOf(
+                                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                                    )
+                                                )
+                                            }
+                                        },
                                         onBumpActiveFare = viewModel::bumpActiveRideFare,
                                         onSelectSort = viewModel::setOfferSort,
                                         onAcceptOffer = viewModel::acceptOffer,
                                         onDeclineOffer = viewModel::declineOffer,
                                         onMarkRiderComing = viewModel::markRiderComing,
                                         onOpenChat = viewModel::openChat,
-                                        onCancelRide = { viewModel.cancelActiveRide(UserRole.RIDER) },
+                                        onCancelRide = { accountName, reason ->
+                                            viewModel.cancelActiveRide(UserRole.RIDER, reason, accountName)
+                                        },
                                         onSubmitRating = viewModel::submitRating,
                                         onDismissCompleted = viewModel::dismissCompletedCard
                                     )
@@ -802,12 +879,15 @@ fun EmberAppShell(
                                         activeRide = activeDriverRide,
                                         unreadChatCount = unreadChatCount,
                                         isBusy = isBusy,
+                                        offerExpiries = driverOfferExpiries,
                                         onToggleOnline = viewModel::setDriverOnline,
                                         onAcceptAtRiderFare = viewModel::acceptRideAtRiderFare,
                                         onSendOffer = viewModel::submitDriverOffer,
                                         onAdvanceTrip = viewModel::advanceDriverTrip,
                                         onOpenChat = viewModel::openChat,
-                                        onCancelRide = { viewModel.cancelActiveRide(UserRole.DRIVER) },
+                                        onCancelRide = { accountName, reason ->
+                                            viewModel.cancelActiveRide(UserRole.DRIVER, reason, accountName)
+                                        },
                                         onSubmitRiderRating = { ride, stars ->
                                             viewModel.submitAnonymousRating(ride, UserRole.DRIVER, stars)
                                         },
@@ -845,6 +925,14 @@ fun EmberAppShell(
                         email = userEmail,
                         activeRole = role,
                         isAdmin = viewModel.isAdmin,
+                        homePlace = homePlace,
+                        workPlace = workPlace,
+                        placeSearchResults = placeSearchResults,
+                        isSearchingPlaces = isSearchingPlaces,
+                        onSearchPlaces = { q -> viewModel.searchPlaces(q, appLanguage.code) },
+                        onClearPlaceSearch = viewModel::clearPlaceSearch,
+                        onSaveHomePlace = viewModel::saveHomePlace,
+                        onSaveWorkPlace = viewModel::saveWorkPlace,
                         onOpenAdmin = { viewModel.selectTab(AppTab.ADMIN) },
                         onSwitchRole = viewModel::switchRole,
                         onCreateRiderAccount = viewModel::createLinkedRiderAccount,
@@ -874,6 +962,11 @@ fun EmberAppShell(
                         onSaveVehicle = viewModel::saveVehicleProfile,
                         currencyLabel = pricingConfig.currencyLabel,
                         monthlySubscriptionFee = pricingConfig.monthlySubscriptionFee,
+                        hasPasswordProvider = viewModel.hasPasswordAuthProvider(),
+                        onRequestPasswordResetCode = viewModel::submitPasswordResetRequest,
+                        onChangePasswordWithOld = viewModel::changePasswordWithOldPassword,
+                        onResetPasswordWithCode = viewModel::resetPasswordWithAdminCode,
+                        onSendPasswordResetEmail = viewModel::sendPasswordResetEmailLink,
                         onSignOut = {
                             TripTrackingService.stop(context)
                             signOutUser(
@@ -892,17 +985,90 @@ fun EmberAppShell(
                             rides = adminRides,
                             reviews = adminReviews,
                             recoveryCodes = adminRecoveryCodes,
+                            passwordResetRequests = adminPasswordResetRequests,
                             isBusy = isBusy,
                             onSavePricing = viewModel::saveAdminPricing,
                             onUpdateVerification = viewModel::setCaptainVerification,
                             onBanUser = viewModel::banUser,
                             onDeleteUser = viewModel::deleteUserAccount,
                             onGrantSubscription = viewModel::grantCaptainSubscriptionMonth,
+                            onExtendSubscriptionDays = viewModel::extendCaptainSubscriptionDays,
                             onRevokeSubscription = viewModel::revokeCaptainSubscription,
                             onSendNotification = viewModel::sendAdminNotification,
                             onGenerateRecoveryCode = viewModel::generateRecoveryCode,
                             onRevokeRecoveryCode = viewModel::revokeRecoveryCode,
                             modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+                }
+            }
+        }
+
+        // Animated Top Floating Alert Banner (replaces bottom snackbar so all errors/zone notices show at top)
+        val alertText = topAlertMessage
+        val isErrorAlert = alertText != null && (
+            alertText.contains("خارج") || alertText.contains("برا") || alertText.contains("outside", ignoreCase = true) ||
+                alertText.contains("غير متاح") || alertText.contains("could not", ignoreCase = true) ||
+                alertText.contains("error", ignoreCase = true) || alertText.contains("failed", ignoreCase = true) ||
+                alertText.contains("expired", ignoreCase = true) || alertText.contains("انتهت")
+            )
+        val isSuccessAlert = alertText != null && !isErrorAlert && (
+            alertText.contains("تم ") || alertText.contains("saved", ignoreCase = true) ||
+                alertText.contains("updated", ignoreCase = true) || alertText.contains("accepted", ignoreCase = true) ||
+                alertText.contains("sent", ignoreCase = true)
+            )
+        AnimatedVisibility(
+            visible = alertText != null,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            if (alertText != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = when {
+                        isErrorAlert -> SignalRedContainer
+                        isSuccessAlert -> SignalGreenContainer
+                        else -> CoalCard
+                    },
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = when {
+                            isErrorAlert -> SignalRed
+                            isSuccessAlert -> SignalGreen
+                            else -> EmberOrange
+                        }
+                    ),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { topAlertMessage = null }
+                        .testTag("top_alert_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = alertText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = when {
+                                isErrorAlert -> SignalRed
+                                isSuccessAlert -> SignalGreen
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -1014,6 +1180,64 @@ fun EmberAppShell(
                 }
             }
         )
+    }
+
+    // Prompt user to turn on device Location Services (GPS) when off
+    if (showEnableGpsDialog) {
+        val isAr = appLanguage.isRtl
+        AlertDialog(
+            onDismissRequest = { showEnableGpsDialog = false },
+            containerColor = CoalSurface,
+            title = {
+                Text(
+                    text = if (isAr) "فعّل خدمة الموقع (GPS)" else "Turn on Location (GPS)",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAr) {
+                        "خدمة الموقع (GPS) مقفولة على موبايلك. افتحها عشان نحدد نقطة التحرك بتاعتك تلقائياً على الخريطة."
+                    } else {
+                        "Device GPS is currently turned off. Enable Location Services so we can auto-set your pickup point on the map."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                EmberPrimaryButton(
+                    text = if (isAr) "فتح إعدادات الموقع" else "Open Location Settings",
+                    testTag = "open_location_settings_button",
+                    onClick = {
+                        showEnableGpsDialog = false
+                        val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                        runCatching { context.startActivity(intent) }
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showEnableGpsDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(if (isAr) "إلغاء" else "Later", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+private fun isDeviceLocationEnabled(context: Context): Boolean {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        lm.isLocationEnabled
+    } else {
+        @Suppress("DEPRECATION")
+        lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
     }
 }
 

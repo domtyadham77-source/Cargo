@@ -32,6 +32,19 @@ enum class VehicleType(val labelEn: String, val labelAr: String, val seats: Int)
     }
 }
 
+enum class PaymentMethod(val labelEn: String, val labelAr: String) {
+    CASH("Cash", "كاش"),
+    INSTAPAY("InstaPay", "إنستاباي"),
+    VODAFONE_CASH("Vodafone Cash", "فودافون كاش");
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentMethod =
+            entries.firstOrNull { it.name == raw } ?: CASH
+    }
+}
+
+const val OFFER_DURATION_MS: Long = 30_000L
+
 enum class RideStatus(val label: String) {
     OPEN("Finding Drivers"),
     MATCHED("Driver On The Way"),
@@ -86,14 +99,17 @@ data class UserProfile(
     val displayName: String = "Cargo Rider",
     val photoUrl: String = "",
     val mobileNumber: String = "",
+    val walletNumber: String = "",
     val preferredRole: String = UserRole.RIDER.name,
     val vehicleType: String = VehicleType.CAR.name,
     val vehicleMakeModel: String = "Toyota Camry",
     val vehicleColor: String = "Black",
     val vehiclePlate: String = "EMB-204",
+    val vehiclePhotoData: String = "",
     val ratingAvg: Double = 5.0,
     val ratingCount: Long = 0L,
     val totalTrips: Long = 0L,
+    val cancellationCount: Long = 0L,
     val verificationStatus: String = "NONE",
     val docsUploadedCount: Long = 0L,
     val hasRiderAccount: Boolean = false,
@@ -109,6 +125,11 @@ data class UserProfile(
     val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
     val isCurrentlyBanned: Boolean get() = bannedUntilMillis > System.currentTimeMillis()
     val hasActiveSubscription: Boolean get() = subscriptionActiveUntilMillis > System.currentTimeMillis()
+    val subscriptionDaysLeft: Long
+        get() = if (!hasActiveSubscription) 0L
+        else ((subscriptionActiveUntilMillis - System.currentTimeMillis()) / (24L * 3600L * 1000L) + 1L).coerceAtLeast(1L)
+    val subscriptionExpiresSoon: Boolean
+        get() = hasActiveSubscription && (subscriptionActiveUntilMillis - System.currentTimeMillis()) <= 3L * 24L * 3600L * 1000L
     val isVerifiedCaptain: Boolean get() = verificationStatus == "VERIFIED"
     val riderAccountEnabled: Boolean
         get() = hasRiderAccount || roleEnum == UserRole.RIDER
@@ -152,9 +173,17 @@ data class Ride(
     val driverId: String = "",
     val driverName: String = "",
     val driverPhotoUrl: String = "",
+    val driverPhone: String = "",
+    val driverWalletNumber: String = "",
     val vehicleType: String = VehicleType.CAR.name,
     val vehicleSummary: String = "",
     val vehiclePlate: String = "",
+    val driverVehicleColor: String = "",
+    val driverVehiclePhotoData: String = "",
+    val driverRatingAvg: Double = 5.0,
+    val driverRatingCount: Long = 0L,
+    val driverTripsCount: Long = 0L,
+    val paymentMethod: String = PaymentMethod.CASH.name,
     val acceptedOfferId: String = "",
     val status: String = RideStatus.OPEN.name,
     val pickupName: String = "",
@@ -177,6 +206,10 @@ data class Ride(
     val riderRated: Boolean = false,
     val driverRated: Boolean = false,
     val riderIsComing: Boolean = false,
+    val cancelReason: String = "",
+    val cancelledByName: String = "",
+    val cancelledByRole: String = "",
+    val cancelledById: String = "",
     val lastMessagePreview: String = "",
     val lastMessageSenderId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -184,6 +217,7 @@ data class Ride(
 ) {
     val statusEnum: RideStatus get() = RideStatus.fromRaw(status)
     val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
+    val paymentMethodEnum: PaymentMethod get() = PaymentMethod.fromRaw(paymentMethod)
     val displayFare: Double get() = agreedFare ?: riderOfferFare
 }
 
@@ -196,17 +230,26 @@ data class RideOffer(
     val driverId: String = "",
     val driverName: String = "",
     val driverPhotoUrl: String = "",
+    val driverPhone: String = "",
+    val driverWalletNumber: String = "",
+    val vehicleType: String = VehicleType.CAR.name,
     val vehicleSummary: String = "",
+    val vehicleColor: String = "",
     val vehiclePlate: String = "",
+    val vehiclePhotoData: String = "",
     val driverRating: Double = 5.0,
+    val driverRatingCount: Long = 0L,
+    val driverTripsCount: Long = 0L,
     val offerPrice: Double = 0.0,
     val etaMinutes: Long = 1L,
     val distanceToPickupKm: Double = 0.0,
+    val expiresAtMillis: Long = 0L,
     val status: String = OfferStatus.PENDING.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val statusEnum: OfferStatus get() = OfferStatus.fromRaw(status)
+    val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
 }
 
 @Keep
@@ -289,3 +332,15 @@ data class RecoveryCode(
     val isExpired: Boolean get() = System.currentTimeMillis() >= expiresAtMillis
     val isActive: Boolean get() = !used && !isExpired
 }
+
+@Keep
+@IgnoreExtraProperties
+data class PasswordResetRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val contact: String = "",
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+

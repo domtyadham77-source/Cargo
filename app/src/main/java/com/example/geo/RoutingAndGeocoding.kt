@@ -25,8 +25,21 @@ data class RouteResult(
  */
 object RoutingAndGeocoding {
     private const val USER_AGENT = "CargoRideApp/1.0 (com.aistudio.embergo.qwkzmp)"
-    private const val CONNECT_TIMEOUT_MS = 5000
-    private const val READ_TIMEOUT_MS = 6500
+    private const val CONNECT_TIMEOUT_MS = 4500
+    private const val READ_TIMEOUT_MS = 5500
+
+    private const val MAX_ROUTE_CACHE = 40
+    private const val MAX_REVERSE_CACHE = 30
+
+    private val routeCache = object : LinkedHashMap<String, RouteResult>(MAX_ROUTE_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RouteResult>?): Boolean =
+            size > MAX_ROUTE_CACHE
+    }
+
+    private val reverseCache = object : LinkedHashMap<String, CityPlace>(MAX_REVERSE_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CityPlace>?): Boolean =
+            size > MAX_REVERSE_CACHE
+    }
 
     suspend fun fetchDrivingRoute(from: LatLng, to: LatLng): RouteResult = withContext(Dispatchers.IO) {
         val fallbackDist = GeoHash.haversineKm(from, to)
@@ -40,6 +53,11 @@ object RoutingAndGeocoding {
 
         if (fallbackDist < 0.05) return@withContext fallback
 
+        val cacheKey = String.format(Locale.US, "%.4f,%.4f->%.4f,%.4f", from.lat, from.lng, to.lat, to.lng)
+        synchronized(routeCache) {
+            routeCache[cacheKey]?.let { return@withContext it }
+        }
+
         var conn: HttpURLConnection? = null
         try {
             val coords = String.format(
@@ -50,7 +68,7 @@ object RoutingAndGeocoding {
                 to.lng,
                 to.lat
             )
-            val url = URL("https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson")
+            val url = URL("https://router.project-osrm.org/route/v1/driving/$coords?overview=simplified&geometries=geojson")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -83,12 +101,16 @@ object RoutingAndGeocoding {
             }
             if (pts.size < 2) return@withContext fallback
 
-            RouteResult(
+            val routeResult = RouteResult(
                 points = pts,
                 distanceKm = (distanceMeters / 1000.0).coerceAtLeast(0.1),
                 etaMinutes = (durationSeconds / 60.0).roundToInt().coerceIn(1, 300),
                 isStreetRoute = true
             )
+            synchronized(routeCache) {
+                routeCache[cacheKey] = routeResult
+            }
+            routeResult
         } catch (_: Exception) {
             fallback
         } finally {
@@ -107,15 +129,9 @@ object RoutingAndGeocoding {
         var conn: HttpURLConnection? = null
         try {
             val encoded = URLEncoder.encode(clean, "UTF-8")
-            val biasParam = if (biasLocation != null) {
-                val left = biasLocation.lng - 0.35
-                val right = biasLocation.lng + 0.35
-                val top = biasLocation.lat + 0.25
-                val bottom = biasLocation.lat - 0.25
-                String.format(Locale.US, "&viewbox=%.4f,%.4f,%.4f,%.4f", left, top, right, bottom)
-            } else ""
+            val biasParam = ServiceArea.nominatimViewboxParam()
             val url = URL(
-                "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&limit=6&addressdetails=1&accept-language=$languageCode$biasParam"
+                "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&limit=10&addressdetails=1&accept-language=$languageCode$biasParam"
             )
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -133,6 +149,7 @@ object RoutingAndGeocoding {
                 val obj = array.optJSONObject(i) ?: continue
                 val lat = obj.optString("lat").toDoubleOrNull() ?: continue
                 val lng = obj.optString("lon").toDoubleOrNull() ?: continue
+                if (!ServiceArea.contains(lat, lng)) continue
                 val displayName = obj.optString("display_name").trim()
                 val shortName = obj.optString("name").trim()
                     .ifBlank { displayName.substringBefore(",").trim() }
@@ -159,6 +176,11 @@ object RoutingAndGeocoding {
         latLng: LatLng,
         languageCode: String = "en"
     ): CityPlace = withContext(Dispatchers.IO) {
+        val revKey = String.format(Locale.US, "%s:%.4f,%.4f", languageCode, latLng.lat, latLng.lng)
+        synchronized(reverseCache) {
+            reverseCache[revKey]?.let { return@withContext it }
+        }
+
         val fallback = CityPlace(
             id = "pin_${String.format(Locale.US, "%.5f_%.5f", latLng.lat, latLng.lng)}",
             name = if (languageCode == "ar") "موقع محدد على الخريطة" else "Pinned Location",
@@ -202,13 +224,17 @@ object RoutingAndGeocoding {
                 address?.optString("state")?.takeIf { it.isNotBlank() }
             ).distinct().take(2).joinToString(", ").ifBlank { fallback.subtitle }
 
-            CityPlace(
+            val place = CityPlace(
                 id = "pin_${String.format(Locale.US, "%.5f_%.5f", latLng.lat, latLng.lng)}",
                 name = primary.take(80),
                 subtitle = secondary.take(100),
                 lat = latLng.lat,
                 lng = latLng.lng
             )
+            synchronized(reverseCache) {
+                reverseCache[revKey] = place
+            }
+            place
         } catch (_: Exception) {
             fallback
         } finally {
