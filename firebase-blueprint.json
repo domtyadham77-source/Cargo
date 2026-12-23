@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only user profile with preferred role, rating summary, and optional driver vehicle info.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the profile owner." },
+        "displayName": { "type": "string", "description": "Display name shown on rides and chat." },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL." },
+        "mobileNumber": { "type": "string", "description": "Optional owner-only mobile phone number." },
+        "preferredRole": { "type": "string", "enum": ["RIDER", "DRIVER"], "description": "Last selected role mode." },
+        "vehicleMakeModel": { "type": "string", "description": "Optional driver vehicle make and model." },
+        "vehicleColor": { "type": "string", "description": "Optional driver vehicle color." },
+        "vehiclePlate": { "type": "string", "description": "Optional driver license plate." },
+        "ratingAvg": { "type": "number", "description": "Average rating from 0 to 5." },
+        "ratingCount": { "type": "integer", "description": "Total ratings received." },
+        "totalTrips": { "type": "integer", "description": "Completed trip count." },
+        "verificationStatus": { "type": "string", "enum": ["NONE", "PENDING_REVIEW", "VERIFIED", "REJECTED"], "description": "Captain document review state." },
+        "docsUploadedCount": { "type": "integer", "description": "Count of uploaded onboarding photos/documents (0-5)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "preferredRole", "ratingAvg", "ratingCount", "totalTrips", "createdAt", "updatedAt"]
+    },
+    "ActiveDriver": {
+      "title": "ActiveDriver",
+      "description": "Geohash-partitioned live presence beacon for online drivers.",
+      "type": "object",
+      "properties": {
+        "driverId": { "type": "string", "description": "Driver Firebase Auth UID." },
+        "online": { "type": "boolean", "description": "Whether the driver is accepting rides." },
+        "geohash6": { "type": "string", "description": "Precision-6 geohash cell of current position." },
+        "lat": { "type": "number", "description": "Latitude (-90 to 90)." },
+        "lng": { "type": "number", "description": "Longitude (-180 to 180)." },
+        "bearing": { "type": "number", "description": "Heading degrees (0 to 360)." },
+        "driverName": { "type": "string", "description": "Public driver display name." },
+        "vehicleSummary": { "type": "string", "description": "Short vehicle make/color summary." },
+        "ratingAvg": { "type": "number", "description": "Average driver rating (0 to 5)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["driverId", "online", "geohash6", "lat", "lng", "bearing", "driverName", "vehicleSummary", "ratingAvg", "updatedAt"]
+    },
+    "Ride": {
+      "title": "Ride",
+      "description": "Passenger ride request, geohash bucket, suggested/offered fares, atomic driver match, live GPS coordinates, and trip status.",
+      "type": "object",
+      "properties": {
+        "riderId": { "type": "string", "description": "Passenger Firebase Auth UID." },
+        "riderName": { "type": "string", "description": "Passenger display name." },
+        "riderPhotoUrl": { "type": "string", "description": "Optional passenger photo URL." },
+        "driverId": { "type": "string", "description": "Assigned driver UID once matched." },
+        "driverName": { "type": "string", "description": "Assigned driver name." },
+        "driverPhotoUrl": { "type": "string", "description": "Optional assigned driver photo URL." },
+        "vehicleSummary": { "type": "string", "description": "Assigned driver vehicle summary." },
+        "vehiclePlate": { "type": "string", "description": "Assigned driver plate." },
+        "acceptedOfferId": { "type": "string", "description": "ID of the accepted offer document." },
+        "status": { "type": "string", "enum": ["OPEN", "MATCHED", "ARRIVED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "pickupName": { "type": "string" },
+        "pickupLat": { "type": "number" },
+        "pickupLng": { "type": "number" },
+        "pickupGeohash": { "type": "string", "description": "Precision-6 geohash cell of pickup." },
+        "dropoffName": { "type": "string" },
+        "dropoffLat": { "type": "number" },
+        "dropoffLng": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "etaMinutes": { "type": "integer" },
+        "suggestedFare": { "type": "number" },
+        "riderOfferFare": { "type": "number" },
+        "agreedFare": { "type": "number" },
+        "note": { "type": "string" },
+        "driverLat": { "type": "number" },
+        "driverLng": { "type": "number" },
+        "driverBearing": { "type": "number" },
+        "riderRatingGiven": { "type": "integer" },
+        "lastMessagePreview": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["riderId", "riderName", "status", "pickupName", "pickupLat", "pickupLng", "pickupGeohash", "dropoffName", "dropoffLat", "dropoffLng", "distanceKm", "etaMinutes", "suggestedFare", "riderOfferFare", "createdAt", "updatedAt"]
+    },
+    "RideOffer": {
+      "title": "RideOffer",
+      "description": "Driver fare offer or counter-offer on an OPEN ride.",
+      "type": "object",
+      "properties": {
+        "rideId": { "type": "string" },
+        "riderId": { "type": "string", "description": "Denormalized passenger UID verified against parent ride." },
+        "driverId": { "type": "string" },
+        "driverName": { "type": "string" },
+        "driverPhotoUrl": { "type": "string" },
+        "vehicleSummary": { "type": "string" },
+        "vehiclePlate": { "type": "string" },
+        "driverRating": { "type": "number" },
+        "offerPrice": { "type": "number" },
+        "etaMinutes": { "type": "integer" },
+        "distanceToPickupKm": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["rideId", "riderId", "driverId", "driverName", "vehicleSummary", "vehiclePlate", "driverRating", "offerPrice", "etaMinutes", "distanceToPickupKm", "status", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable in-app chat message isolated to matched rider and driver.",
+      "type": "object",
+      "properties": {
+        "rideId": { "type": "string" },
+        "riderId": { "type": "string" },
+        "driverId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["rideId", "riderId", "driverId", "senderId", "senderName", "text", "createdAt"]
+    },
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Global fare pricing parameters managed strictly by admin.",
+      "type": "object",
+      "properties": {
+        "baseFare": { "type": "number" },
+        "perKmRate": { "type": "number" },
+        "perMinRate": { "type": "number" },
+        "minFare": { "type": "number" },
+        "surgeMultiplier": { "type": "number" },
+        "currencyLabel": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["baseFare", "perKmRate", "perMinRate", "minFare", "surgeMultiplier", "currencyLabel", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/config/pricing": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Admin-managed live ride pricing configuration."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile document."
+    },
+    "/active_drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/ActiveDriver" },
+      "description": "Geohash-partitioned live driver presence beacons."
+    },
+    "/rides/{rideId}": {
+      "schema": { "$ref": "#/entities/Ride" },
+      "description": "Active and historical passenger ride requests with geohash matching and live GPS."
+    },
+    "/rides/{rideId}/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/RideOffer" },
+      "description": "Driver fare bids and counter-offers for a ride."
+    },
+    "/rides/{rideId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Private real-time chat messages between matched rider and driver."
+    }
+  }
+}

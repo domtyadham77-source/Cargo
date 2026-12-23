@@ -1,0 +1,357 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything not explicitly allowed below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email == 'domtyadham77@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLat(v) {
+      return v is number && v >= -90 && v <= 90;
+    }
+
+    function isValidLng(v) {
+      return v is number && v >= -180 && v <= 180;
+    }
+
+    function isValidBearing(v) {
+      return v is number && v >= 0 && v <= 360;
+    }
+
+    function isValidTimestampPast(t) {
+      return t is timestamp && t <= request.time;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isValidOptionalString(data, 'photoUrl', 600) &&
+             isValidOptionalString(data, 'mobileNumber', 24) &&
+             data.preferredRole in ['RIDER', 'DRIVER'] &&
+             isValidOptionalString(data, 'vehicleMakeModel', 60) &&
+             isValidOptionalString(data, 'vehicleColor', 30) &&
+             isValidOptionalString(data, 'vehiclePlate', 20) &&
+             data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
+             data.ratingCount is int && data.ratingCount >= 0 &&
+             data.totalTrips is int && data.totalTrips >= 0 &&
+             (!('verificationStatus' in data) || data.verificationStatus in ['NONE', 'PENDING_REVIEW', 'VERIFIED', 'REJECTED']) &&
+             (!('docsUploadedCount' in data) || (data.docsUploadedCount is int && data.docsUploadedCount >= 0 && data.docsUploadedCount <= 5)) &&
+             isValidTimestampPast(data.createdAt) &&
+             isValidTimestampPast(data.updatedAt);
+    }
+
+    function isValidPricingConfig(data) {
+      return data.baseFare is number && data.baseFare >= 0 && data.baseFare <= 500 &&
+             data.perKmRate is number && data.perKmRate >= 0.1 && data.perKmRate <= 100 &&
+             data.perMinRate is number && data.perMinRate >= 0 && data.perMinRate <= 50 &&
+             data.minFare is number && data.minFare >= 1 && data.minFare <= 500 &&
+             data.surgeMultiplier is number && data.surgeMultiplier >= 0.5 && data.surgeMultiplier <= 5 &&
+             data.currencyLabel is string && data.currencyLabel.size() >= 1 && data.currencyLabel.size() <= 8 &&
+             isValidTimestampPast(data.updatedAt);
+    }
+
+    function isValidActiveDriver(data) {
+      return data.driverId is string && data.driverId.size() >= 1 && data.driverId.size() <= 128 &&
+             data.online is bool &&
+             data.geohash6 is string && data.geohash6.size() >= 4 && data.geohash6.size() <= 10 &&
+             isValidLat(data.lat) &&
+             isValidLng(data.lng) &&
+             isValidBearing(data.bearing) &&
+             data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 60 &&
+             data.vehicleSummary is string && data.vehicleSummary.size() >= 1 && data.vehicleSummary.size() <= 80 &&
+             data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
+             isValidTimestampPast(data.updatedAt);
+    }
+
+    function isValidRide(data) {
+      return data.riderId is string && data.riderId.size() <= 128 && data.riderId.size() > 0 &&
+             data.riderName is string && data.riderName.size() <= 80 && data.riderName.size() > 0 &&
+             data.status in ['OPEN', 'MATCHED', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+             data.pickupName is string && data.pickupName.size() <= 100 && data.pickupName.size() > 0 &&
+             data.pickupLat is number && data.pickupLat >= -90 && data.pickupLat <= 90 &&
+             data.pickupLng is number && data.pickupLng >= -180 && data.pickupLng <= 180 &&
+             data.pickupGeohash is string && data.pickupGeohash.size() >= 4 && data.pickupGeohash.size() <= 10 &&
+             data.dropoffName is string && data.dropoffName.size() <= 100 && data.dropoffName.size() > 0 &&
+             data.dropoffLat is number && data.dropoffLat >= -90 && data.dropoffLat <= 90 &&
+             data.dropoffLng is number && data.dropoffLng >= -180 && data.dropoffLng <= 180 &&
+             data.distanceKm is number && data.distanceKm >= 0.05 && data.distanceKm <= 200 &&
+             data.etaMinutes is int && data.etaMinutes >= 1 && data.etaMinutes <= 300 &&
+             data.suggestedFare is number && data.suggestedFare >= 1 && data.suggestedFare <= 10000 &&
+             data.riderOfferFare is number && data.riderOfferFare >= 1 && data.riderOfferFare <= 10000 &&
+             (!('agreedFare' in data) || (data.agreedFare is number && data.agreedFare >= 1 && data.agreedFare <= 10000)) &&
+             (!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90)) &&
+             (!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180)) &&
+             (!('driverBearing' in data) || (data.driverBearing is number && data.driverBearing >= 0 && data.driverBearing <= 360)) &&
+             (!('riderRatingGiven' in data) || (data.riderRatingGiven is int && data.riderRatingGiven >= 1 && data.riderRatingGiven <= 5)) &&
+             (!('driverId' in data) || (data.driverId is string && data.driverId.size() <= 128)) &&
+             (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 80)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 120)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDriverStatusTransition(prev, next) {
+      return prev == next ||
+             (prev == 'MATCHED' && next == 'ARRIVED') ||
+             (prev == 'ARRIVED' && next == 'IN_PROGRESS') ||
+             (prev == 'IN_PROGRESS' && next == 'COMPLETED');
+    }
+
+    function isValidRideUpdateAction(after, before, uid) {
+      let changed = after.diff(before).affectedKeys();
+      let isRider = before.riderId == uid;
+      let isAssignedDriver = ('driverId' in before) && before.driverId == uid;
+      return !changed.hasAny(['riderId', 'createdAt', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffLat', 'dropoffLng', 'pickupName', 'dropoffName', 'distanceKm', 'etaMinutes', 'suggestedFare']) && (
+        // Action 1: Rider adjusts proposed fare or pickup note while OPEN
+        (isRider && before.status == 'OPEN' && changed.hasOnly(['riderOfferFare', 'note', 'updatedAt'])) ||
+        // Action 2: Rider cancels while OPEN / MATCHED / ARRIVED
+        (isRider && before.status in ['OPEN', 'MATCHED', 'ARRIVED'] && after.status == 'CANCELLED' && changed.hasOnly(['status', 'updatedAt'])) ||
+        // Action 3: Rider accepts a driver offer atomically (OPEN -> MATCHED)
+        (isRider && before.status == 'OPEN' && after.status == 'MATCHED' && 'driverId' in after && 'acceptedOfferId' in after && 'agreedFare' in after && changed.hasOnly(['status', 'driverId', 'driverName', 'driverPhotoUrl', 'vehicleSummary', 'vehiclePlate', 'acceptedOfferId', 'agreedFare', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
+        // Action 4: Assigned driver advances trip status & streams throttled GPS coordinates
+        (isAssignedDriver && before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && isValidDriverStatusTransition(before.status, after.status) && changed.hasOnly(['status', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
+        // Action 5: Assigned driver cancels before pickup starts
+        (isAssignedDriver && before.status in ['MATCHED', 'ARRIVED'] && after.status == 'CANCELLED' && changed.hasOnly(['status', 'updatedAt'])) ||
+        // Action 6: Matched rider or driver records latest chat message preview
+        (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && (isRider || isAssignedDriver) && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
+        // Action 7: Rider submits one-time star rating after trip completion (terminal otherwise)
+        (isRider && before.status == 'COMPLETED' && !('riderRatingGiven' in before) && 'riderRatingGiven' in after && changed.hasOnly(['riderRatingGiven', 'updatedAt']))
+      );
+    }
+
+    function isValidOffer(data) {
+      return data.rideId is string && data.rideId.size() >= 1 && data.rideId.size() <= 128 &&
+             data.riderId is string && data.riderId.size() >= 1 && data.riderId.size() <= 128 &&
+             data.driverId is string && data.driverId.size() >= 1 && data.driverId.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80 &&
+             isValidOptionalString(data, 'driverPhotoUrl', 600) &&
+             data.vehicleSummary is string && data.vehicleSummary.size() >= 1 && data.vehicleSummary.size() <= 80 &&
+             data.vehiclePlate is string && data.vehiclePlate.size() >= 1 && data.vehiclePlate.size() <= 20 &&
+             data.driverRating is number && data.driverRating >= 0 && data.driverRating <= 5 &&
+             data.offerPrice is number && data.offerPrice >= 1 && data.offerPrice <= 10000 &&
+             data.etaMinutes is int && data.etaMinutes >= 1 && data.etaMinutes <= 180 &&
+             data.distanceToPickupKm is number && data.distanceToPickupKm >= 0 && data.distanceToPickupKm <= 100 &&
+             data.status in ['PENDING', 'ACCEPTED', 'DECLINED'] &&
+             isValidTimestampPast(data.createdAt) &&
+             isValidTimestampPast(data.updatedAt);
+    }
+
+    function isValidMessage(data) {
+      return data.rideId is string && data.rideId.size() >= 1 && data.rideId.size() <= 128 &&
+             data.riderId is string && data.riderId.size() >= 1 && data.riderId.size() <= 128 &&
+             data.driverId is string && data.driverId.size() >= 1 && data.driverId.size() <= 128 &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             isValidTimestampPast(data.createdAt);
+    }
+
+    // --- 0. Global Pricing Config (Admin Write, Signed-In Read) ---
+    match /config/{configId} {
+      allow get: if isSignedIn() && configId == 'pricing';
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin() &&
+                               configId == 'pricing' &&
+                               incoming().keys().hasAll(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'surgeMultiplier', 'currencyLabel', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'surgeMultiplier', 'currencyLabel', 'updatedAt']) &&
+                               isValidPricingConfig(incoming());
+
+      allow delete: if false;
+    }
+
+    // --- 1. Users (Owner-Only PII Isolation + Admin Review) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredRole', 'ratingAvg', 'ratingCount', 'totalTrips', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'ratingAvg', 'ratingCount', 'totalTrips', 'verificationStatus', 'docsUploadedCount', 'createdAt', 'updatedAt']) &&
+                       (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (request.auth.uid == userId &&
+                          (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW'] || (incoming().verificationStatus == existing().verificationStatus)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'ratingAvg', 'ratingCount', 'totalTrips', 'verificationStatus', 'docsUploadedCount', 'updatedAt'])) ||
+                         (isAdmin() &&
+                          incoming().verificationStatus in ['NONE', 'PENDING_REVIEW', 'VERIFIED', 'REJECTED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 2. Active Drivers (Geohash-Partitioned Presence Beacons) ---
+    match /active_drivers/{driverId} {
+      allow get: if isSignedIn() && isValidId(driverId);
+      allow list: if isSignedIn() && resource.data.online == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(driverId) &&
+                       request.auth.uid == driverId &&
+                       incoming().driverId == request.auth.uid &&
+                       incoming().keys().hasAll(['driverId', 'online', 'geohash6', 'lat', 'lng', 'bearing', 'driverName', 'vehicleSummary', 'ratingAvg', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverId', 'online', 'geohash6', 'lat', 'lng', 'bearing', 'driverName', 'vehicleSummary', 'ratingAvg', 'updatedAt']) &&
+                       isValidActiveDriver(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(driverId) &&
+                       isValidActiveDriver(incoming()) &&
+                       request.auth.uid == driverId &&
+                       incoming().driverId == existing().driverId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['online', 'geohash6', 'lat', 'lng', 'bearing', 'driverName', 'vehicleSummary', 'ratingAvg', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(driverId) && request.auth.uid == driverId;
+    }
+
+    // --- 3. Rides (Core Marketplace, Bidding & Live GPS) ---
+    match /rides/{rideId} {
+      allow get: if isSignedIn() &&
+                    isValidId(rideId) &&
+                    (isAdmin() ||
+                     existing().status == 'OPEN' ||
+                     existing().riderId == request.auth.uid ||
+                     ('driverId' in existing() && existing().driverId == request.auth.uid));
+
+      allow list: if isSignedIn() &&
+                     (isAdmin() ||
+                      resource.data.status == 'OPEN' ||
+                      resource.data.riderId == request.auth.uid ||
+                      resource.data.driverId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(rideId) &&
+                       incoming().riderId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       !('driverId' in incoming()) &&
+                       incoming().keys().hasAll(['riderId', 'riderName', 'status', 'pickupName', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffName', 'dropoffLat', 'dropoffLng', 'distanceKm', 'etaMinutes', 'suggestedFare', 'riderOfferFare', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['riderId', 'riderName', 'riderPhotoUrl', 'status', 'pickupName', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffName', 'dropoffLat', 'dropoffLng', 'distanceKm', 'etaMinutes', 'suggestedFare', 'riderOfferFare', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidRide(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(rideId) &&
+                       isValidRide(request.resource.data) &&
+                       isValidRideUpdateAction(request.resource.data, resource.data, request.auth.uid);
+
+      allow delete: if false;
+
+      // --- 4. Ride Offers (Driver Bids & Counter-Offers) ---
+      match /offers/{offerId} {
+        allow get: if isSignedIn() &&
+                      isValidId(rideId) &&
+                      isValidId(offerId) &&
+                      (existing().riderId == request.auth.uid || existing().driverId == request.auth.uid);
+
+        allow list: if isSignedIn() &&
+                       (resource.data.riderId == request.auth.uid || resource.data.driverId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(rideId) &&
+                         isValidId(offerId) &&
+                         isValidOffer(incoming()) &&
+                         incoming().rideId == rideId &&
+                         incoming().driverId == request.auth.uid &&
+                         incoming().status == 'PENDING' &&
+                         incoming().keys().hasAll(['rideId', 'riderId', 'driverId', 'driverName', 'vehicleSummary', 'vehiclePlate', 'driverRating', 'offerPrice', 'etaMinutes', 'distanceToPickupKm', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['rideId', 'riderId', 'driverId', 'driverName', 'driverPhotoUrl', 'vehicleSummary', 'vehiclePlate', 'driverRating', 'offerPrice', 'etaMinutes', 'distanceToPickupKm', 'status', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/rides/$(rideId)) &&
+                         get(/databases/$(database)/documents/rides/$(rideId)).data.status == 'OPEN' &&
+                         get(/databases/$(database)/documents/rides/$(rideId)).data.riderId == incoming().riderId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(rideId) &&
+                         isValidId(offerId) &&
+                         isValidOffer(incoming()) &&
+                         incoming().rideId == existing().rideId &&
+                         incoming().riderId == existing().riderId &&
+                         incoming().driverId == existing().driverId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status == 'PENDING' && (
+                           // Driver revises pending offer price or ETA
+                           (existing().driverId == request.auth.uid &&
+                            incoming().status == 'PENDING' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['offerPrice', 'etaMinutes', 'distanceToPickupKm', 'updatedAt'])) ||
+
+                           // Rider accepts or declines pending offer
+                           (existing().riderId == request.auth.uid &&
+                            incoming().status in ['ACCEPTED', 'DECLINED'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(rideId) &&
+                         isValidId(offerId) &&
+                         existing().driverId == request.auth.uid &&
+                         existing().status == 'PENDING';
+      }
+
+      // --- 5. Trip Chat Messages (Strictly Matched Participants) ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+                      isValidId(rideId) &&
+                      isValidId(messageId) &&
+                      (existing().riderId == request.auth.uid || existing().driverId == request.auth.uid);
+
+        allow list: if isSignedIn() &&
+                       (resource.data.riderId == request.auth.uid || resource.data.driverId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(rideId) &&
+                         isValidId(messageId) &&
+                         isValidMessage(incoming()) &&
+                         incoming().rideId == rideId &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll(['rideId', 'riderId', 'driverId', 'senderId', 'senderName', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['rideId', 'riderId', 'driverId', 'senderId', 'senderName', 'text', 'createdAt']) &&
+                         exists(/databases/$(database)/documents/rides/$(rideId)) &&
+                         get(/databases/$(database)/documents/rides/$(rideId)).data.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED'] &&
+                         get(/databases/$(database)/documents/rides/$(rideId)).data.riderId == incoming().riderId &&
+                         get(/databases/$(database)/documents/rides/$(rideId)).data.driverId == incoming().driverId &&
+                         (request.auth.uid == incoming().riderId || request.auth.uid == incoming().driverId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
