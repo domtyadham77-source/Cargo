@@ -7,6 +7,7 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 const val ADMIN_EMAIL = "domtyadham77@gmail.com"
+const val ADMIN_SUPPORT_PHONE = "01031730512"
 
 fun isAdminEmail(email: String?): Boolean =
     email?.trim()?.equals(ADMIN_EMAIL, ignoreCase = true) == true
@@ -18,6 +19,16 @@ enum class UserRole {
     companion object {
         fun fromRaw(raw: String?): UserRole =
             entries.firstOrNull { it.name == raw } ?: RIDER
+    }
+}
+
+enum class VehicleType(val labelEn: String, val labelAr: String, val seats: Int) {
+    CAR("Car", "عربية", 4),
+    MOTORCYCLE("Motorcycle", "موتوسيكل", 1);
+
+    companion object {
+        fun fromRaw(raw: String?): VehicleType =
+            entries.firstOrNull { it.name == raw } ?: CAR
     }
 }
 
@@ -76,6 +87,7 @@ data class UserProfile(
     val photoUrl: String = "",
     val mobileNumber: String = "",
     val preferredRole: String = UserRole.RIDER.name,
+    val vehicleType: String = VehicleType.CAR.name,
     val vehicleMakeModel: String = "Toyota Camry",
     val vehicleColor: String = "Black",
     val vehiclePlate: String = "EMB-204",
@@ -84,15 +96,23 @@ data class UserProfile(
     val totalTrips: Long = 0L,
     val verificationStatus: String = "NONE",
     val docsUploadedCount: Long = 0L,
+    val bannedUntilMillis: Long = 0L,
+    val banReason: String = "",
+    val accountDisabled: Boolean = false,
+    val subscriptionActiveUntilMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val roleEnum: UserRole get() = UserRole.fromRaw(preferredRole)
+    val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
+    val isCurrentlyBanned: Boolean get() = bannedUntilMillis > System.currentTimeMillis()
+    val hasActiveSubscription: Boolean get() = subscriptionActiveUntilMillis > System.currentTimeMillis()
+    val isVerifiedCaptain: Boolean get() = verificationStatus == "VERIFIED"
     val vehicleSummary: String
         get() = listOf(vehicleColor, vehicleMakeModel)
             .filter { it.isNotBlank() }
             .joinToString(" ")
-            .ifBlank { "City Sedan" }
+            .ifBlank { if (vehicleTypeEnum == VehicleType.MOTORCYCLE) "Motorcycle" else "City Sedan" }
 }
 
 @Keep
@@ -101,6 +121,7 @@ data class ActiveDriver(
     @DocumentId val id: String = "",
     val driverId: String = "",
     val online: Boolean = false,
+    val vehicleType: String = VehicleType.CAR.name,
     val geohash6: String = "",
     val lat: Double = 0.0,
     val lng: Double = 0.0,
@@ -109,7 +130,9 @@ data class ActiveDriver(
     val vehicleSummary: String = "",
     val ratingAvg: Double = 5.0,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -121,6 +144,7 @@ data class Ride(
     val driverId: String = "",
     val driverName: String = "",
     val driverPhotoUrl: String = "",
+    val vehicleType: String = VehicleType.CAR.name,
     val vehicleSummary: String = "",
     val vehiclePlate: String = "",
     val acceptedOfferId: String = "",
@@ -142,12 +166,16 @@ data class Ride(
     val driverLng: Double? = null,
     val driverBearing: Double? = null,
     val riderRatingGiven: Long? = null,
+    val riderRated: Boolean = false,
+    val driverRated: Boolean = false,
+    val riderIsComing: Boolean = false,
     val lastMessagePreview: String = "",
     val lastMessageSenderId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val statusEnum: RideStatus get() = RideStatus.fromRaw(status)
+    val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
     val displayFare: Double get() = agreedFare ?: riderOfferFare
 }
 
@@ -189,11 +217,67 @@ data class ChatMessage(
 @Keep
 @IgnoreExtraProperties
 data class PricingConfig(
-    val baseFare: Double = 3.25,
-    val perKmRate: Double = 1.65,
-    val perMinRate: Double = 0.22,
-    val minFare: Double = 4.0,
+    val baseFare: Double = 15.0,
+    val perKmRate: Double = 7.0,
+    val perMinRate: Double = 1.0,
+    val minFare: Double = 25.0,
+    val maxFare: Double = 60.0,
     val surgeMultiplier: Double = 1.0,
-    val currencyLabel: String = "$",
+    val currencyLabel: String = "EGP",
+    val motoBaseFare: Double = 8.0,
+    val motoPerKmRate: Double = 3.5,
+    val motoPerMinRate: Double = 0.5,
+    val motoMinFare: Double = 15.0,
+    val motoMaxFare: Double = 40.0,
+    val monthlySubscriptionFee: Double = 100.0,
+    val enforceSubscription: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun minFareFor(vehicleType: VehicleType): Double =
+        (if (vehicleType == VehicleType.MOTORCYCLE) motoMinFare else minFare).coerceAtLeast(1.0)
+
+    fun maxFareFor(vehicleType: VehicleType): Double {
+        val rawMax = if (vehicleType == VehicleType.MOTORCYCLE) motoMaxFare else maxFare
+        return rawMax.coerceAtLeast(minFareFor(vehicleType))
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppReview(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userRole: String = UserRole.RIDER.name,
+    val stars: Long = 5L,
+    val comment: String = "",
+    val ratedOnPlay: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class AdminNotification(
+    @DocumentId val id: String = "",
+    val targetUserId: String = "ALL",
+    val targetName: String = "",
+    val title: String = "",
+    val body: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RecoveryCode(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val targetContact: String = "",
+    val targetUserId: String = "",
+    val expiresAtMillis: Long = 0L,
+    val used: Boolean = false,
+    val usedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val isExpired: Boolean get() = System.currentTimeMillis() >= expiresAtMillis
+    val isActive: Boolean get() = !used && !isExpired
+}

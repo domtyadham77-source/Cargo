@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.security.SecureRandom
 
 class EmberRepository(private val db: FirebaseFirestore) {
 
@@ -77,7 +78,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
         vehicleMakeModel: String = "",
         vehicleColor: String = "",
         vehiclePlate: String = "",
-        docsUploadedCount: Int = 0
+        docsUploadedCount: Int = 0,
+        vehicleType: VehicleType = VehicleType.CAR
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
@@ -98,7 +100,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     put("photoUrl", photoUrl.trim().take(600))
                     if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
                     put("preferredRole", initialRole.name)
-                    put("vehicleMakeModel", cleanMake.ifBlank { "Toyota Camry" })
+                    put("vehicleType", vehicleType.name)
+                    put("vehicleMakeModel", cleanMake.ifBlank { if (vehicleType == VehicleType.MOTORCYCLE) "Motorcycle" else "Toyota Camry" })
                     put("vehicleColor", cleanColor.ifBlank { "Black" })
                     put("vehiclePlate", cleanPlate.ifBlank { "EMB-${uid.take(3).uppercase()}" })
                     put("ratingAvg", 5.0)
@@ -106,6 +109,9 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     put("totalTrips", 0L)
                     put("verificationStatus", nextStatus)
                     put("docsUploadedCount", safeDocs.toLong())
+                    put("bannedUntilMillis", 0L)
+                    put("accountDisabled", false)
+                    put("subscriptionActiveUntilMillis", 0L)
                     put("createdAt", FieldValue.serverTimestamp())
                     put("updatedAt", FieldValue.serverTimestamp())
                 }.filterValues { it != null }
@@ -115,6 +121,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     if (cleanName.isNotBlank() && cleanName != "Cargo User") put("displayName", cleanName)
                     if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
                     put("preferredRole", initialRole.name)
+                    put("vehicleType", vehicleType.name)
                     if (cleanMake.isNotEmpty()) put("vehicleMakeModel", cleanMake)
                     if (cleanColor.isNotEmpty()) put("vehicleColor", cleanColor)
                     if (cleanPlate.isNotEmpty()) put("vehiclePlate", cleanPlate)
@@ -180,18 +187,20 @@ class EmberRepository(private val db: FirebaseFirestore) {
         color: String,
         plate: String,
         displayName: String,
-        mobileNumber: String = ""
+        mobileNumber: String = "",
+        vehicleType: VehicleType = VehicleType.CAR
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
             val cleanName = displayName.trim().take(80).ifBlank { "Cargo Driver" }
-            val cleanMake = makeModel.trim().take(60).ifBlank { "City Sedan" }
+            val cleanMake = makeModel.trim().take(60).ifBlank { if (vehicleType == VehicleType.MOTORCYCLE) "Motorcycle" else "City Sedan" }
             val cleanColor = color.trim().take(30).ifBlank { "Black" }
             val cleanPlate = plate.trim().uppercase().take(20).ifBlank { "EMB-100" }
             val cleanMobile = mobileNumber.trim().take(24)
             val updates = buildMap<String, Any?> {
                 put("displayName", cleanName)
+                put("vehicleType", vehicleType.name)
                 put("vehicleMakeModel", cleanMake)
                 put("vehicleColor", cleanColor)
                 put("vehiclePlate", cleanPlate)
@@ -242,6 +251,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
             val payload = mapOf(
                 "driverId" to uid,
                 "online" to true,
+                "vehicleType" to profile.vehicleTypeEnum.name,
                 "geohash6" to GeoHash.encode(location.lat, location.lng, precision = 6),
                 "lat" to location.lat.coerceIn(-90.0, 90.0),
                 "lng" to location.lng.coerceIn(-180.0, 180.0),
@@ -321,16 +331,20 @@ class EmberRepository(private val db: FirebaseFirestore) {
         pickup: CityPlace,
         dropoff: CityPlace,
         riderOfferFare: Double,
-        note: String
+        note: String,
+        routeDistanceKm: Double? = null,
+        routeEtaMinutes: Int? = null,
+        pricing: PricingConfig = PricingConfig(),
+        vehicleType: VehicleType = VehicleType.CAR
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("rides").document()
         val path = docRef.path
         return try {
-            val distKm = GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
-                .coerceIn(0.1, 200.0)
-            val etaMins = GeoHash.estimateMinutes(distKm).toLong().coerceIn(1L, 300L)
-            val suggested = GeoHash.calculateSuggestedFare(distKm, etaMins.toInt()).coerceIn(1.0, 10000.0)
+            val rawDist = routeDistanceKm ?: GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
+            val distKm = rawDist.coerceIn(0.1, 200.0)
+            val etaMins = (routeEtaMinutes ?: GeoHash.estimateMinutes(distKm)).toLong().coerceIn(1L, 300L)
+            val suggested = GeoHash.calculateSuggestedFare(distKm, etaMins.toInt(), pricing, vehicleType).coerceIn(1.0, 10000.0)
             val safeOffer = riderOfferFare.coerceIn(1.0, 10000.0)
             val cleanNote = note.trim().take(200)
             val payload = buildMap<String, Any?> {
@@ -338,6 +352,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 put("riderName", profile.displayName.trim().take(80).ifBlank { "Passenger" })
                 if (profile.photoUrl.isNotBlank()) put("riderPhotoUrl", profile.photoUrl.take(600))
                 put("status", RideStatus.OPEN.name)
+                put("vehicleType", vehicleType.name)
                 put("pickupName", pickup.name.trim().take(100))
                 put("pickupLat", pickup.lat)
                 put("pickupLng", pickup.lng)
@@ -503,6 +518,11 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val offerRef = db.collection("rides").document(ride.id).collection("offers").document(uid)
         val path = offerRef.path
         return try {
+            if (ride.vehicleTypeEnum != profile.vehicleTypeEnum) {
+                return Result.failure(
+                    IllegalStateException("This ride requires a ${ride.vehicleTypeEnum.labelEn} captain.")
+                )
+            }
             val existing = offerRef.get().await()
             val distToPickup = GeoHash.haversineKm(driverLocation, LatLng(ride.pickupLat, ride.pickupLng))
                 .coerceIn(0.0, 100.0)
@@ -694,7 +714,256 @@ class EmberRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- Global Pricing Config & Admin Operations ---
+    /**
+     * Atomic first-captain-wins acceptance at the Rider's offered price.
+     * Guarantees two captains tapping Accept simultaneously can NEVER claim the same ride.
+     */
+    suspend fun acceptRideAtRiderFareAtomically(
+        ride: Ride,
+        profile: UserProfile,
+        driverLocation: LatLng
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val rideRef = db.collection("rides").document(ride.id)
+        val bearing = GeoHash.bearingDegrees(driverLocation, LatLng(ride.pickupLat, ride.pickupLng))
+        return try {
+            db.runTransaction { txn ->
+                val snap = txn.get(rideRef)
+                if (!snap.exists() || snap.getString("status") != RideStatus.OPEN.name || !snap.getString("driverId").isNullOrBlank()) {
+                    throw IllegalStateException("This ride was already taken by another captain.")
+                }
+                val rideVehicle = VehicleType.fromRaw(snap.getString("vehicleType"))
+                if (rideVehicle != profile.vehicleTypeEnum) {
+                    throw IllegalStateException("This ride requires a ${rideVehicle.labelEn} captain.")
+                }
+                val riderFare = (snap.get("riderOfferFare") as? Number)?.toDouble() ?: ride.riderOfferFare
+                val rideUpdate = buildMap<String, Any?> {
+                    put("status", RideStatus.MATCHED.name)
+                    put("driverId", uid)
+                    put("driverName", profile.displayName.trim().take(80).ifBlank { "Captain" })
+                    if (profile.photoUrl.isNotBlank()) put("driverPhotoUrl", profile.photoUrl.take(600))
+                    put("vehicleSummary", profile.vehicleSummary.trim().take(80))
+                    put("vehiclePlate", profile.vehiclePlate.trim().uppercase().take(20).ifBlank { "EMB-100" })
+                    put("agreedFare", riderFare)
+                    put("driverLat", driverLocation.lat.coerceIn(-90.0, 90.0))
+                    put("driverLng", driverLocation.lng.coerceIn(-180.0, 180.0))
+                    put("driverBearing", ((bearing % 360.0) + 360.0) % 360.0)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }.filterValues { it != null }
+                txn.update(rideRef, rideUpdate)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, rideRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markRiderComing(rideId: String): Result<Unit> {
+        requireUserId()
+        val path = "rides/$rideId"
+        return try {
+            db.collection("rides").document(rideId).update(
+                mapOf(
+                    "riderIsComing" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Anonymous mutual post-trip rating: writes the exact star score to a private
+     * Admin-only subcollection (/rides/{rideId}/ratings/{raterId}), marks the ride
+     * flag (riderRated / driverRated) without revealing stars, and updates the target's
+     * aggregate ratingAvg/ratingCount atomically.
+     */
+    suspend fun submitAnonymousRating(
+        ride: Ride,
+        asRole: UserRole,
+        stars: Int
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeStars = stars.coerceIn(1, 5)
+        val targetUserId = if (asRole == UserRole.RIDER) ride.driverId else ride.riderId
+        if (targetUserId.isBlank()) return Result.failure(IllegalStateException("Missing target user"))
+
+        val rideRef = db.collection("rides").document(ride.id)
+        val ratingRef = rideRef.collection("ratings").document(uid)
+        val targetRef = db.collection("users").document(targetUserId)
+
+        return try {
+            // 1. Write private rating doc (unreadable by counterparty)
+            ratingRef.set(
+                mapOf(
+                    "rideId" to ride.id,
+                    "raterId" to uid,
+                    "targetUserId" to targetUserId,
+                    "stars" to safeStars.toLong(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 2. Flag ride as rated without exposing who gave what score
+            val flagField = if (asRole == UserRole.RIDER) "riderRated" else "driverRated"
+            rideRef.update(
+                mapOf(
+                    flagField to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 3. Increment target aggregate average atomically
+            db.runTransaction { txn ->
+                val targetSnap = txn.get(targetRef)
+                if (!targetSnap.exists()) return@runTransaction
+                val oldAvg = (targetSnap.get("ratingAvg") as? Number)?.toDouble() ?: 5.0
+                val oldCount = (targetSnap.get("ratingCount") as? Number)?.toLong() ?: 0L
+                val newCount = oldCount + 1L
+                val newAvg = (((oldAvg * oldCount) + safeStars) / newCount).coerceIn(1.0, 5.0)
+                txn.update(
+                    targetRef,
+                    mapOf(
+                        "ratingAvg" to (kotlin.math.round(newAvg * 100.0) / 100.0),
+                        "ratingCount" to newCount,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, ratingRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementOwnCompletedTrips(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val ref = db.collection("users").document(uid)
+        return try {
+            db.runTransaction { txn ->
+                val snap = txn.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val prev = (snap.get("totalTrips") as? Number)?.toLong() ?: 0L
+                txn.update(ref, mapOf("totalTrips" to prev + 1L, "updatedAt" to FieldValue.serverTimestamp()))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- 5-Trip Customer App Reviews ---
+
+    suspend fun submitAppReview(
+        profile: UserProfile,
+        role: UserRole,
+        stars: Int,
+        comment: String,
+        ratedOnPlay: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val ref = db.collection("app_reviews").document()
+        return try {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "userName" to profile.displayName.trim().take(80).ifBlank { "Cargo User" },
+                    "userRole" to role.name,
+                    "stars" to stars.coerceIn(1, 5).toLong(),
+                    "comment" to comment.trim().take(500),
+                    "ratedOnPlay" to ratedOnPlay,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAppReviewsForAdmin(): Flow<List<AppReview>> = flow {
+        val uid = auth.currentUser?.uid.orEmpty()
+        val path = "app_reviews"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AppReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .guardFirestoreFlow(uid, OperationType.LIST, path)
+        )
+    }
+
+    // --- Admin Broadcast & Direct Notifications ---
+
+    fun observeMyAdminNotifications(uid: String): Flow<List<AdminNotification>> = flow {
+        if (uid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "admin_notifications"
+        emitAll(
+            db.collection(path)
+                .whereIn("targetUserId", listOf("ALL", uid))
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdminNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .guardFirestoreFlow(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun sendAdminNotification(
+        targetUserId: String,
+        targetName: String,
+        title: String,
+        body: String
+    ): Result<Unit> {
+        val ref = db.collection("admin_notifications").document()
+        val cleanTitle = title.trim().take(80)
+        val cleanBody = body.trim().take(300)
+        if (cleanTitle.isEmpty() || cleanBody.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Title and message are required."))
+        }
+        return try {
+            ref.set(
+                mapOf(
+                    "targetUserId" to targetUserId.trim().take(128).ifBlank { "ALL" },
+                    "targetName" to targetName.trim().take(80),
+                    "title" to cleanTitle,
+                    "body" to cleanBody,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Global Pricing, Subscription Config & Admin Moderation ---
 
     fun observePricingConfig(): Flow<PricingConfig> = flow {
         val uid = auth.currentUser?.uid.orEmpty()
@@ -714,13 +983,25 @@ class EmberRepository(private val db: FirebaseFirestore) {
     suspend fun savePricingConfig(config: PricingConfig): Result<Unit> {
         val path = "config/pricing"
         return try {
+            val carMin = config.minFare.coerceIn(1.0, 500.0)
+            val carMax = config.maxFare.coerceIn(carMin, 10000.0)
+            val motoMin = config.motoMinFare.coerceIn(1.0, 500.0)
+            val motoMax = config.motoMaxFare.coerceIn(motoMin, 10000.0)
             val payload = mapOf(
                 "baseFare" to config.baseFare.coerceIn(0.0, 500.0),
                 "perKmRate" to config.perKmRate.coerceIn(0.1, 100.0),
                 "perMinRate" to config.perMinRate.coerceIn(0.0, 50.0),
-                "minFare" to config.minFare.coerceIn(1.0, 500.0),
+                "minFare" to carMin,
+                "maxFare" to carMax,
                 "surgeMultiplier" to config.surgeMultiplier.coerceIn(0.5, 5.0),
-                "currencyLabel" to config.currencyLabel.trim().take(8).ifBlank { "$" },
+                "currencyLabel" to config.currencyLabel.trim().take(8).ifBlank { "EGP" },
+                "motoBaseFare" to config.motoBaseFare.coerceIn(0.0, 500.0),
+                "motoPerKmRate" to config.motoPerKmRate.coerceIn(0.1, 100.0),
+                "motoPerMinRate" to config.motoPerMinRate.coerceIn(0.0, 50.0),
+                "motoMinFare" to motoMin,
+                "motoMaxFare" to motoMax,
+                "monthlySubscriptionFee" to config.monthlySubscriptionFee.coerceIn(0.0, 10000.0),
+                "enforceSubscription" to config.enforceSubscription,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("config").document("pricing").set(payload).await()
@@ -784,6 +1065,215 @@ class EmberRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserBan(targetUserId: String, bannedUntilMillis: Long, reason: String = ""): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "bannedUntilMillis" to bannedUntilMillis.coerceAtLeast(0L),
+                    "banReason" to reason.trim().take(200),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (bannedUntilMillis > System.currentTimeMillis()) {
+                runCatching { db.collection("active_drivers").document(targetUserId).delete().await() }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserDisabled(targetUserId: String, disabled: Boolean): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "accountDisabled" to disabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (disabled) {
+                runCatching { db.collection("active_drivers").document(targetUserId).delete().await() }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserProfile(targetUserId: String): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            runCatching { db.collection("active_drivers").document(targetUserId).delete().await() }
+            db.collection("users").document(targetUserId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCaptainSubscription(targetUserId: String, activeUntilMillis: Long): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "subscriptionActiveUntilMillis" to activeUntilMillis.coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Admin-Issued 15-Character Short-Lived Single-Use Recovery Codes ---
+
+    fun observeRecoveryCodesForAdmin(): Flow<List<RecoveryCode>> = flow {
+        val uid = auth.currentUser?.uid.orEmpty()
+        val path = "recovery_codes"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(RecoveryCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.expiresAtMillis }
+                }
+                .guardFirestoreFlow(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun generateRecoveryCode(
+        targetContact: String,
+        targetUserId: String = "",
+        ttlMinutes: Int = 30
+    ): Result<RecoveryCode> {
+        val cleanContact = targetContact.trim().take(100)
+        if (cleanContact.length < 3) {
+            return Result.failure(IllegalArgumentException("Enter a valid phone number or email."))
+        }
+        val safeTtl = ttlMinutes.coerceIn(5, 180)
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rng = SecureRandom()
+        val code = buildString(15) {
+            repeat(15) { append(alphabet[rng.nextInt(alphabet.length)]) }
+        }
+        val expiresAtMillis = System.currentTimeMillis() + safeTtl * 60_000L
+        val path = "recovery_codes/$code"
+        return try {
+            val payload = buildMap<String, Any?> {
+                put("code", code)
+                put("targetContact", cleanContact)
+                if (targetUserId.isNotBlank()) put("targetUserId", targetUserId.trim().take(128))
+                put("expiresAtMillis", expiresAtMillis)
+                put("used", false)
+                put("usedAtMillis", 0L)
+                put("createdAt", FieldValue.serverTimestamp())
+            }.filterValues { it != null }
+            db.collection("recovery_codes").document(code).set(payload).await()
+            Result.success(
+                RecoveryCode(
+                    id = code,
+                    code = code,
+                    targetContact = cleanContact,
+                    targetUserId = targetUserId.trim(),
+                    expiresAtMillis = expiresAtMillis,
+                    used = false
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeRecoveryCode(code: String): Result<Unit> {
+        val cleanCode = code.trim().uppercase()
+        if (cleanCode.length != 15) return Result.failure(IllegalArgumentException("Invalid code."))
+        val path = "recovery_codes/$cleanCode"
+        return try {
+            db.collection("recovery_codes").document(cleanCode).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun redeemRecoveryCode(
+        code: String,
+        contactHint: String
+    ): Result<RecoveryCode> {
+        val cleanCode = code.trim().uppercase().filter { it.isLetterOrDigit() }
+        if (cleanCode.length != 15) {
+            return Result.failure(IllegalArgumentException("Recovery code must be exactly 15 characters."))
+        }
+        val ref = db.collection("recovery_codes").document(cleanCode)
+        val cleanHint = contactHint.trim()
+        return try {
+            val redeemed = db.runTransaction { txn ->
+                val snap = txn.get(ref)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Recovery code not found.")
+                }
+                val used = snap.getBoolean("used") ?: true
+                val expiresAt = (snap.get("expiresAtMillis") as? Number)?.toLong() ?: 0L
+                val targetContact = snap.getString("targetContact").orEmpty()
+                if (used) {
+                    throw IllegalStateException("This recovery code has already been used.")
+                }
+                if (System.currentTimeMillis() >= expiresAt) {
+                    throw IllegalStateException("This recovery code has expired. Contact Admin on $ADMIN_SUPPORT_PHONE.")
+                }
+                if (cleanHint.isNotEmpty() &&
+                    !targetContact.equals(cleanHint, ignoreCase = true) &&
+                    targetContact.filter { it.isDigit() }.takeLast(8) != cleanHint.filter { it.isDigit() }.takeLast(8).ifEmpty { "__no_match__" }
+                ) {
+                    throw IllegalStateException("This code does not match the entered phone/email.")
+                }
+                val now = System.currentTimeMillis()
+                txn.update(
+                    ref,
+                    mapOf(
+                        "used" to true,
+                        "usedAtMillis" to now
+                    )
+                )
+                RecoveryCode(
+                    id = cleanCode,
+                    code = cleanCode,
+                    targetContact = targetContact,
+                    targetUserId = snap.getString("targetUserId").orEmpty(),
+                    expiresAtMillis = expiresAt,
+                    used = true,
+                    usedAtMillis = now
+                )
+            }.await()
+            Result.success(redeemed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

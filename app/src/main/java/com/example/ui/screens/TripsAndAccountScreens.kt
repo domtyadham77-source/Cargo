@@ -23,6 +23,11 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +59,7 @@ import com.example.data.Ride
 import com.example.data.RideStatus
 import com.example.data.UserProfile
 import com.example.data.UserRole
+import com.example.data.VehicleType
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CaptainDocumentsSection
 import com.example.ui.components.EmberOutlinedButton
@@ -172,7 +178,7 @@ fun TripsHistoryScreen(
                                     )
                                 }
                                 Text(
-                                    text = "$${"%.2f".format(ride.displayFare)}",
+                                    text = "${"%.0f".format(ride.displayFare)}",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = Color.White
                                 )
@@ -201,16 +207,21 @@ fun AccountScreen(
     captainDocs: CaptainDocsSummary,
     onCaptainDocsChanged: (CaptainDocsSummary) -> Unit,
     onRequestLocation: () -> Unit,
-    onSaveVehicle: (displayName: String, mobileNumber: String, makeModel: String, color: String, plate: String) -> Unit,
+    onSaveVehicle: (displayName: String, mobileNumber: String, makeModel: String, color: String, plate: String, vehicleType: VehicleType) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
-    onToggleLanguage: () -> Unit = {}
+    onToggleLanguage: () -> Unit = {},
+    hasNotificationPermission: Boolean = true,
+    onRequestNotifications: () -> Unit = {},
+    currencyLabel: String = "EGP",
+    monthlySubscriptionFee: Double = 100.0
 ) {
     val appLanguage = LocalAppLanguage.current
     val strings = LocalAppStrings.current
 
     var nameInput by remember(profile.displayName) { mutableStateOf(profile.displayName) }
     var mobileInput by remember(profile.mobileNumber) { mutableStateOf(profile.mobileNumber) }
+    var selectedVehicleType by remember(profile.vehicleType) { mutableStateOf(profile.vehicleTypeEnum) }
     var makeInput by remember(profile.vehicleMakeModel) { mutableStateOf(profile.vehicleMakeModel) }
     var colorInput by remember(profile.vehicleColor) { mutableStateOf(profile.vehicleColor) }
     var plateInput by remember(profile.vehiclePlate) { mutableStateOf(profile.vehiclePlate) }
@@ -275,6 +286,72 @@ fun AccountScreen(
                     }
                     Spacer(Modifier.height(4.dp))
                     RatingInline(profile.ratingAvg)
+                }
+            }
+        }
+
+        // Account Ban or Captain Subscription Status Banner
+        if (profile.isCurrentlyBanned || profile.accountDisabled) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SignalRedContainer,
+                border = BorderStroke(1.dp, SignalRed.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Block, contentDescription = null, tint = SignalRed, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text(
+                            text = if (appLanguage.isRtl) "الحساب موقوف مؤقتاً" else "Account Suspended",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SignalRed
+                        )
+                        val untilText = if (profile.bannedUntilMillis > 0L) {
+                            val daysLeft = ((profile.bannedUntilMillis - System.currentTimeMillis()) / (24L * 3600L * 1000L)).coerceAtLeast(1L)
+                            if (appLanguage.isRtl) "متبقي حوالي $daysLeft يوم" else "Approx. $daysLeft day(s) remaining"
+                        } else if (appLanguage.isRtl) "تواصل مع الإدارة" else "Contact Admin"
+                        Text(text = untilText, style = MaterialTheme.typography.bodySmall, color = Color.White)
+                    }
+                }
+            }
+        } else if (profile.roleEnum == UserRole.DRIVER || profile.verificationStatus != "NONE") {
+            val subActive = profile.hasActiveSubscription
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (subActive) SignalGreenContainer else CoalCard,
+                border = BorderStroke(1.dp, if (subActive) SignalGreen.copy(alpha = 0.5f) else CoalBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.WorkspacePremium,
+                        contentDescription = null,
+                        tint = if (subActive) SignalGreen else EmberOrangeGlow,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (appLanguage.isRtl) "اشتراك الكابتن الشهري" else "Captain Monthly Subscription",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                        val subDesc = if (subActive) {
+                            val daysLeft = ((profile.subscriptionActiveUntilMillis - System.currentTimeMillis()) / (24L * 3600L * 1000L)).coerceAtLeast(1L)
+                            if (appLanguage.isRtl) "مفعّل · متبقي $daysLeft يوم" else "Active · $daysLeft day(s) left"
+                        } else {
+                            if (appLanguage.isRtl) "${"%.0f".format(monthlySubscriptionFee)} $currencyLabel / شهر · للتفعيل تواصل مع الأدمن"
+                            else "${"%.0f".format(monthlySubscriptionFee)} $currencyLabel / month · Contact Admin to activate"
+                        }
+                        Text(text = subDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -349,6 +426,46 @@ fun AccountScreen(
             }
         }
 
+        // Notifications Status Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = CoalCard,
+            border = BorderStroke(1.dp, if (hasNotificationPermission) SignalGreen.copy(alpha = 0.45f) else CoalBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (hasNotificationPermission) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                    contentDescription = strings.notificationsActive,
+                    tint = if (hasNotificationPermission) SignalGreen else EmberOrangeGlow,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (hasNotificationPermission) strings.notificationsActive else strings.notificationsOff,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (hasNotificationPermission) strings.notificationsActiveSub else strings.notificationsOffSub,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!hasNotificationPermission) {
+                    EmberOutlinedButton(
+                        text = strings.enableBtn,
+                        onClick = onRequestNotifications,
+                        testTag = "enable_notifications_button"
+                    )
+                }
+            }
+        }
+
         // Driver Vehicle Card
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -384,6 +501,44 @@ fun AccountScreen(
                         .height(140.dp)
                         .clip(RoundedCornerShape(14.dp))
                 )
+
+                // Vehicle Type Selector: Car vs Motorcycle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VehicleType.entries.forEach { vt ->
+                        val active = selectedVehicleType == vt
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) EmberOrangeContainer else CoalVoid,
+                            border = BorderStroke(1.dp, if (active) EmberOrange else CoalBorder),
+                            onClick = { selectedVehicleType = vt },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("account_vehicle_type_${vt.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (vt == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
+                                    contentDescription = if (appLanguage.isRtl) vt.labelAr else vt.labelEn,
+                                    tint = if (active) EmberOrangeGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (appLanguage.isRtl) vt.labelAr else vt.labelEn,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) EmberOrangeGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
 
                 val fieldColors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = EmberOrange,
@@ -438,7 +593,7 @@ fun AccountScreen(
                     loading = isBusy,
                     testTag = "save_vehicle_button",
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { onSaveVehicle(nameInput, mobileInput, makeInput, colorInput, plateInput) }
+                    onClick = { onSaveVehicle(nameInput, mobileInput, makeInput, colorInput, plateInput, selectedVehicleType) }
                 )
             }
         }

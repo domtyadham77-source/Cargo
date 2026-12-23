@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -38,8 +40,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,13 +78,21 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.example.R
+import com.example.data.ADMIN_SUPPORT_PHONE
 import com.example.data.CaptainDocsStore
 import com.example.data.CaptainDocsSummary
+import com.example.data.EmberRepository
 import com.example.data.RolePreferences
 import com.example.data.UserRole
+import com.example.data.VehicleType
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.tasks.await
 import com.example.ui.components.CaptainDocumentsSection
 import com.example.ui.components.EmberOutlinedButton
 import com.example.ui.components.EmberPrimaryButton
@@ -138,6 +151,7 @@ fun AuthScreen(
     var regPasswordVisible by remember { mutableStateOf(false) }
 
     // Captain-only Vehicle fields & 5 Document Uploads
+    var vehicleType by remember { mutableStateOf(VehicleType.CAR) }
     var vehicleMakeModel by remember { mutableStateOf("") }
     var vehicleColor by remember { mutableStateOf("") }
     var vehiclePlate by remember { mutableStateOf("") }
@@ -146,6 +160,7 @@ fun AuthScreen(
     var isGoogleLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var providerNotice by remember { mutableStateOf<String?>(null) }
+    var showRecoveryDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val lastRole = rolePreferences.roleFlow.firstOrNull()
@@ -176,7 +191,8 @@ fun AuthScreen(
                     vehicleMakeModel = if (selectedRole == UserRole.DRIVER) vehicleMakeModel else "",
                     vehicleColor = if (selectedRole == UserRole.DRIVER) vehicleColor else "",
                     vehiclePlate = if (selectedRole == UserRole.DRIVER) vehiclePlate else "",
-                    docsUploadedCount = docsCount
+                    docsUploadedCount = docsCount,
+                    vehicleType = if (selectedRole == UserRole.DRIVER) vehicleType else VehicleType.CAR
                 )
             } else {
                 rolePreferences.saveRole(selectedRole)
@@ -237,7 +253,7 @@ fun AuthScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.img_embergo_icon),
+                        painter = painterResource(id = R.drawable.ic_cargo_icon_art_1797992455647),
                         contentDescription = strings.appName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -476,6 +492,21 @@ fun AuthScreen(
                                     providerNotice = "Enable ${if (loginMethod == LoginMethod.MOBILE) "Phone" else "Email/Password"} sign-in in Firebase Console (gen-lang-client-0890888981 → Authentication → Sign-in method) for password logins. Tap Continue with Google below to enter ${if (captainForm) "Captain" else "Rider"} mode right now."
                                 }
                             )
+
+                            TextButton(
+                                onClick = { showRecoveryDialog = true },
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("forgot_password_button")
+                            ) {
+                                Text(
+                                    text = if (appLanguage.isRtl) "نسيت كلمة المرور؟" else "Forgot Password?",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = EmberOrangeGlow,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         } else {
                             // --- NEW ACCOUNT (RIDER OR CAPTAIN) ---
                             Text(
@@ -556,7 +587,7 @@ fun AuthScreen(
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DirectionsCar,
+                                        imageVector = if (vehicleType == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
                                         contentDescription = strings.vehicleDetails,
                                         tint = EmberOrangeGlow,
                                         modifier = Modifier.size(18.dp)
@@ -570,12 +601,35 @@ fun AuthScreen(
                                     )
                                 }
 
+                                // Vehicle Type Selector: Car vs Motorcycle
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MethodToggleChip(
+                                        label = if (appLanguage.isRtl) VehicleType.CAR.labelAr else VehicleType.CAR.labelEn,
+                                        icon = Icons.Rounded.DirectionsCar,
+                                        selected = vehicleType == VehicleType.CAR,
+                                        testTag = "captain_vehicle_type_car",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { vehicleType = VehicleType.CAR }
+                                    )
+                                    MethodToggleChip(
+                                        label = if (appLanguage.isRtl) VehicleType.MOTORCYCLE.labelAr else VehicleType.MOTORCYCLE.labelEn,
+                                        icon = Icons.Rounded.TwoWheeler,
+                                        selected = vehicleType == VehicleType.MOTORCYCLE,
+                                        testTag = "captain_vehicle_type_motorcycle",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { vehicleType = VehicleType.MOTORCYCLE }
+                                    )
+                                }
+
                                 EmberAuthField(
                                     value = vehicleMakeModel,
                                     onValueChange = { vehicleMakeModel = it.take(60) },
                                     label = strings.carMakeModel,
-                                    placeholder = "e.g. Hyundai Elantra 2022",
-                                    leadingIcon = Icons.Rounded.DirectionsCar,
+                                    placeholder = if (vehicleType == VehicleType.MOTORCYCLE) "e.g. Bajaj Boxer / Honda" else "e.g. Hyundai Elantra 2022",
+                                    leadingIcon = if (vehicleType == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
                                     testTag = "captain_vehicle_model_input"
                                 )
                                 Row(
@@ -653,7 +707,8 @@ fun AuthScreen(
                                                     vehicleMakeModel = if (captainForm) vehicleMakeModel else "",
                                                     vehicleColor = if (captainForm) vehicleColor else "",
                                                     vehiclePlate = if (captainForm) vehiclePlate else "",
-                                                    docsUploadedCount = if (captainForm) captainDocs.count else 0
+                                                    docsUploadedCount = if (captainForm) captainDocs.count else 0,
+                                                    vehicleType = if (captainForm) vehicleType else VehicleType.CAR
                                                 )
                                             }
                                             providerNotice = if (captainForm) {
@@ -780,6 +835,209 @@ fun AuthScreen(
             )
         }
     }
+
+    if (showRecoveryDialog) {
+        PasswordRecoveryDialog(
+            isRtl = appLanguage.isRtl,
+            initialContact = if (loginMethod == LoginMethod.EMAIL) loginEmail else loginMobile,
+            onDismiss = { showRecoveryDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun PasswordRecoveryDialog(
+    isRtl: Boolean,
+    initialContact: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val repository = remember { EmberRepository(context.applicationContext) }
+
+    var contact by remember { mutableStateOf(initialContact) }
+    var code by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var isWorking by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var isSuccess by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CoalSurface,
+        title = {
+            Text(
+                text = if (isRtl) "استعادة كلمة المرور" else "Password Recovery",
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CoalCard,
+                    border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isRtl) "تواصل مع الأدمن على الرقم ده لتأكيد هويتك واستلام كود مؤقت (15 حرف ورقم):"
+                            else "Contact Admin to verify your identity and receive a 15-character temporary code:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = ADMIN_SUPPORT_PHONE,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = EmberOrangeGlow,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EmberOutlinedButton(
+                                text = if (isRtl) "اتصال" else "Call",
+                                accentColor = SignalGreen,
+                                testTag = "recovery_call_admin_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$ADMIN_SUPPORT_PHONE"))
+                                    runCatching { context.startActivity(dial) }
+                                }
+                            )
+                            EmberOutlinedButton(
+                                text = if (isRtl) "نسخ الرقم" else "Copy",
+                                accentColor = Color.White,
+                                testTag = "recovery_copy_admin_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(ADMIN_SUPPORT_PHONE))
+                                    statusMsg = if (isRtl) "تم نسخ الرقم $ADMIN_SUPPORT_PHONE" else "Copied $ADMIN_SUPPORT_PHONE"
+                                    isSuccess = true
+                                }
+                            )
+                        }
+                    }
+                }
+
+                EmberAuthField(
+                    value = contact,
+                    onValueChange = { contact = it.take(100) },
+                    label = if (isRtl) "رقم الموبايل أو الإيميل" else "Phone or Email",
+                    placeholder = "010... / you@example.com",
+                    leadingIcon = Icons.Rounded.Phone,
+                    testTag = "recovery_contact_input"
+                )
+                EmberAuthField(
+                    value = code,
+                    onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15) },
+                    label = if (isRtl) "كود الاستعادة (15 حرف ورقم)" else "15-Char Recovery Code",
+                    placeholder = "XXXXXXXXXXXXXXX",
+                    leadingIcon = Icons.Rounded.Lock,
+                    testTag = "recovery_code_input"
+                )
+                EmberAuthField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it.take(64) },
+                    label = if (isRtl) "كلمة المرور الجديدة" else "New Password",
+                    placeholder = "••••••",
+                    leadingIcon = Icons.Rounded.Lock,
+                    testTag = "recovery_new_password_input"
+                )
+
+                Text(
+                    text = if (isRtl) {
+                        "ملاحظة أمان: الكود بيتحقق من هويتك ويُسجّل مرة واحدة فقط. لتحديث كلمة مرور Firebase Auth فعلياً يلزم رابط الإيميل الرسمي بالأسفل أو Google Sign-In."
+                    } else {
+                        "Security note: Your code verifies identity and burns once in Cargo. To update an actual Firebase Auth password, use the email reset link below or Google Sign-In."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                if (statusMsg != null) {
+                    Text(
+                        text = statusMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isSuccess) SignalGreen else MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (android.util.Patterns.EMAIL_ADDRESS.matcher(contact.trim()).matches()) {
+                    EmberOutlinedButton(
+                        text = if (isRtl) "إرسال رابط إعادة تعيين عبر الإيميل" else "Send Firebase Reset Email",
+                        enabled = !isWorking,
+                        accentColor = SignalGreen,
+                        testTag = "recovery_send_reset_email_button",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            scope.launch {
+                                isWorking = true
+                                runCatching {
+                                    Firebase.auth.sendPasswordResetEmail(contact.trim()).await()
+                                }.onSuccess {
+                                    isSuccess = true
+                                    statusMsg = if (isRtl) "تم إرسال رابط تغيير كلمة المرور على إيميلك." else "Reset email sent."
+                                }.onFailure { err ->
+                                    isSuccess = false
+                                    statusMsg = err.localizedMessage ?: "Failed to send reset email."
+                                }
+                                isWorking = false
+                            }
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            EmberPrimaryButton(
+                text = if (isRtl) "تفعيل الكود" else "Verify Code",
+                loading = isWorking,
+                testTag = "recovery_verify_code_button",
+                onClick = {
+                    val cleanCode = code.trim().uppercase()
+                    when {
+                        contact.trim().length < 3 -> {
+                            isSuccess = false
+                            statusMsg = if (isRtl) "أدخل رقم الموبايل أو الإيميل." else "Enter phone or email."
+                        }
+                        cleanCode.length != 15 -> {
+                            isSuccess = false
+                            statusMsg = if (isRtl) "الكود لازم يكون 15 حرف ورقم بالضبط." else "Code must be 15 characters."
+                        }
+                        newPassword.length < 6 -> {
+                            isSuccess = false
+                            statusMsg = if (isRtl) "كلمة المرور الجديدة لازم 6 أحرف على الأقل." else "New password must be 6+ chars."
+                        }
+                        else -> scope.launch {
+                            isWorking = true
+                            val res = repository.redeemRecoveryCode(cleanCode, contact.trim())
+                            isWorking = false
+                            res.onSuccess {
+                                isSuccess = true
+                                statusMsg = if (isRtl) {
+                                    "تم التحقق من الكود واستخدامه بنجاح! يمكنك الآن إرسال رابط التغيير للإيميل أو تسجيل الدخول بـ Google."
+                                } else {
+                                    "Code verified and redeemed! Use the email reset link or sign in with Google."
+                                }
+                            }.onFailure { err ->
+                                isSuccess = false
+                                statusMsg = err.localizedMessage ?: "Invalid or expired code."
+                            }
+                        }
+                    }
+                }
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (isRtl) "إغلاق" else "Close", color = Color.White)
+            }
+        }
+    )
 }
 
 @Composable

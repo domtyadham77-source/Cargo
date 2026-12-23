@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_embergo_icon"
+        android:drawable="@drawable/ic_cargo_icon_art_1797992455647"
         android:gravity="center" />
 </layer-list>

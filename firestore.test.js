@@ -471,3 +471,296 @@ test("Admin can manage live pricing and approve/reject Captains while regular us
   );
   await assertSucceeds(adminDb.collection("rides").get());
 });
+
+test("First captain atomic accept prevents double-assignment; riderIsComing and anonymous ratings stay private", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  const ride = { ...baseRidePayload(), vehicleType: "MOTORCYCLE" };
+  await assertSucceeds(aliceDb.collection("rides").doc("ride_atomic").set(ride));
+
+  // First captain accepts atomically at rider's offer fare
+  await assertSucceeds(
+    bobDb.collection("rides").doc("ride_atomic").update({
+      status: "MATCHED",
+      driverId: DRIVER_UID,
+      driverName: "Bob Moto Captain",
+      vehicleSummary: "Red Honda",
+      vehiclePlate: "MTO-77",
+      agreedFare: ride.riderOfferFare,
+      driverLat: 37.775,
+      driverLng: -122.418,
+      driverBearing: 45,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Second captain CANNOT steal the already-MATCHED ride
+  await assertFails(
+    eveDb.collection("rides").doc("ride_atomic").update({
+      status: "MATCHED",
+      driverId: STRANGER_UID,
+      driverName: "Eve Stealer",
+      vehicleSummary: "Blue Car",
+      vehiclePlate: "STEAL-1",
+      agreedFare: ride.riderOfferFare,
+      driverLat: 37.775,
+      driverLng: -122.418,
+      driverBearing: 45,
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Captain marks ARRIVED, Rider taps "I'm Coming"
+  await assertSucceeds(
+    bobDb.collection("rides").doc("ride_atomic").update({ status: "ARRIVED", updatedAt: pastDate(700) })
+  );
+  await assertSucceeds(
+    aliceDb.collection("rides").doc("ride_atomic").update({ riderIsComing: true, updatedAt: pastDate(600) })
+  );
+  await assertSucceeds(
+    bobDb.collection("rides").doc("ride_atomic").update({ status: "IN_PROGRESS", updatedAt: pastDate(500) })
+  );
+  await assertSucceeds(
+    bobDb.collection("rides").doc("ride_atomic").update({ status: "COMPLETED", updatedAt: pastDate(400) })
+  );
+
+  // Anonymous mutual rating: write-once by participant, unreadable by counterparty, readable by Admin
+  await assertSucceeds(
+    aliceDb.collection("rides").doc("ride_atomic").collection("ratings").doc(RIDER_UID).set({
+      rideId: "ride_atomic",
+      raterId: RIDER_UID,
+      targetUserId: DRIVER_UID,
+      stars: 5,
+      createdAt: pastDate(300),
+    })
+  );
+  await assertFails(
+    bobDb.collection("rides").doc("ride_atomic").collection("ratings").doc(RIDER_UID).get()
+  );
+  await assertSucceeds(
+    adminDb.collection("rides").doc("ride_atomic").collection("ratings").doc(RIDER_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("rides").doc("ride_atomic").update({ riderRated: true, updatedAt: pastDate(200) })
+  );
+});
+
+test("App reviews, admin notifications, motorcycle pricing, and bans/subscriptions are enforced", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+
+  // Admin writes car + moto + monthly subscription pricing
+  await assertSucceeds(
+    adminDb.collection("config").doc("pricing").set({
+      baseFare: 15,
+      perKmRate: 7,
+      perMinRate: 1,
+      minFare: 25,
+      surgeMultiplier: 1.0,
+      currencyLabel: "EGP",
+      motoBaseFare: 8,
+      motoPerKmRate: 3.5,
+      motoPerMinRate: 0.5,
+      motoMinFare: 15,
+      monthlySubscriptionFee: 100,
+      enforceSubscription: true,
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Rider creates a 5-trip app review; Bob cannot read Alice's review, Admin can
+  await assertSucceeds(
+    aliceDb.collection("app_reviews").doc("rev_1").set({
+      userId: RIDER_UID,
+      userName: "Alice",
+      userRole: "RIDER",
+      stars: 5,
+      comment: "Great fast rides!",
+      ratedOnPlay: true,
+      createdAt: pastDate(50),
+    })
+  );
+  await assertFails(bobDb.collection("app_reviews").doc("rev_1").get());
+  await assertSucceeds(adminDb.collection("app_reviews").get());
+
+  // Non-admin cannot broadcast notifications; Admin can send broadcast & direct notifications
+  await assertFails(
+    aliceDb.collection("admin_notifications").doc("n_bad").set({
+      targetUserId: "ALL",
+      title: "Fake",
+      body: "Spam",
+      createdAt: pastDate(40),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admin_notifications").doc("n_all").set({
+      targetUserId: "ALL",
+      targetName: "Everyone",
+      title: "Welcome",
+      body: "Cargo update is live!",
+      createdAt: pastDate(40),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admin_notifications").doc("n_bob").set({
+      targetUserId: DRIVER_UID,
+      targetName: "Bob",
+      title: "Verified",
+      body: "Your captain account is active",
+      createdAt: pastDate(30),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("admin_notifications").where("targetUserId", "in", ["ALL", DRIVER_UID]).get()
+  );
+  await assertFails(aliceDb.collection("admin_notifications").doc("n_bob").get());
+
+  // User cannot unban or grant themselves a subscription; Admin can ban, grant sub, and delete profile
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(DRIVER_UID).set({
+      userId: DRIVER_UID,
+      displayName: "Bob",
+      preferredRole: "DRIVER",
+      vehicleType: "MOTORCYCLE",
+      ratingAvg: 5.0,
+      ratingCount: 0,
+      totalTrips: 0,
+      verificationStatus: "VERIFIED",
+      bannedUntilMillis: 0,
+      accountDisabled: false,
+      subscriptionActiveUntilMillis: 0,
+      createdAt: pastDate(200),
+      updatedAt: pastDate(100),
+    });
+  });
+  await assertFails(
+    bobDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionActiveUntilMillis: Date.now() + 999999999,
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(DRIVER_UID).update({
+      bannedUntilMillis: Date.now() + 7 * 24 * 3600 * 1000,
+      banReason: "Policy warning",
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionActiveUntilMillis: Date.now() + 30 * 24 * 3600 * 1000,
+      updatedAt: pastDate(5),
+    })
+  );
+  await assertSucceeds(adminDb.collection("users").doc(DRIVER_UID).delete());
+});
+
+test("Pricing maxFare/motoMaxFare and 15-character single-use recovery codes are enforced", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  // Admin can save Car (25-60) and Motorcycle (15-40) fare bounds with subscription enforced
+  await assertSucceeds(
+    adminDb.collection("config").doc("pricing").set({
+      baseFare: 15,
+      perKmRate: 7,
+      perMinRate: 1,
+      minFare: 25,
+      maxFare: 60,
+      surgeMultiplier: 1.0,
+      currencyLabel: "EGP",
+      motoBaseFare: 8,
+      motoPerKmRate: 3.5,
+      motoPerMinRate: 0.5,
+      motoMinFare: 15,
+      motoMaxFare: 40,
+      monthlySubscriptionFee: 100,
+      enforceSubscription: true,
+      updatedAt: pastDate(100),
+    })
+  );
+
+  const code = "AB23CD45EF67GH8";
+  const expiresAt = Date.now() + 30 * 60 * 1000;
+
+  // Non-admin cannot create or list recovery codes
+  await assertFails(
+    aliceDb.collection("recovery_codes").doc(code).set({
+      code,
+      targetContact: "01012345678",
+      expiresAtMillis: expiresAt,
+      used: false,
+      usedAtMillis: 0,
+      createdAt: pastDate(50),
+    })
+  );
+  await assertFails(aliceDb.collection("recovery_codes").get());
+  await assertFails(anonDb.collection("recovery_codes").get());
+
+  // Admin creates a 15-character recovery code and lists it
+  await assertSucceeds(
+    adminDb.collection("recovery_codes").doc(code).set({
+      code,
+      targetContact: "01012345678",
+      targetUserId: DRIVER_UID,
+      expiresAtMillis: expiresAt,
+      used: false,
+      usedAtMillis: 0,
+      createdAt: pastDate(50),
+    })
+  );
+  await assertSucceeds(adminDb.collection("recovery_codes").get());
+
+  // Exact 15-char code get allowed; redemption flips used=false -> true once
+  await assertSucceeds(anonDb.collection("recovery_codes").doc(code).get());
+  await assertSucceeds(
+    anonDb.collection("recovery_codes").doc(code).update({
+      used: true,
+      usedAtMillis: Date.now(),
+    })
+  );
+
+  // Second redemption is denied
+  await assertFails(
+    anonDb.collection("recovery_codes").doc(code).update({
+      used: true,
+      usedAtMillis: Date.now(),
+    })
+  );
+
+  // Expired code redemption is denied
+  const expCode = "ZX98CV76BN54ML3";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("recovery_codes").doc(expCode).set({
+      code: expCode,
+      targetContact: "01099999999",
+      expiresAtMillis: Date.now() - 1000,
+      used: false,
+      usedAtMillis: 0,
+      createdAt: pastDate(5000),
+    });
+  });
+  await assertFails(
+    anonDb.collection("recovery_codes").doc(expCode).update({
+      used: true,
+      usedAtMillis: Date.now(),
+    })
+  );
+
+  // Admin can revoke/delete codes
+  await assertSucceeds(adminDb.collection("recovery_codes").doc(code).delete());
+});

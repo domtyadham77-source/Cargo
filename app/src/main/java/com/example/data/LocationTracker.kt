@@ -24,6 +24,7 @@ data class PendingProfileDraft(
     val fullName: String = "",
     val mobileNumber: String = "",
     val preferredRole: UserRole = UserRole.RIDER,
+    val vehicleType: VehicleType = VehicleType.CAR,
     val vehicleMakeModel: String = "",
     val vehicleColor: String = "",
     val vehiclePlate: String = "",
@@ -38,7 +39,9 @@ class RolePreferences(private val context: Context) {
     private val pendingColorKey = stringPreferencesKey("pending_vehicle_color")
     private val pendingPlateKey = stringPreferencesKey("pending_vehicle_plate")
     private val pendingDocsKey = stringPreferencesKey("pending_docs_count")
+    private val pendingVehicleTypeKey = stringPreferencesKey("pending_vehicle_type")
     private val languageKey = stringPreferencesKey("app_language")
+    private val lastReviewMilestoneKey = stringPreferencesKey("last_app_review_milestone")
 
     val roleFlow: Flow<UserRole> = context.emberDataStore.data.map { prefs ->
         UserRole.fromRaw(prefs[roleKey])
@@ -46,6 +49,16 @@ class RolePreferences(private val context: Context) {
 
     val languageFlow: Flow<com.example.ui.i18n.AppLanguage> = context.emberDataStore.data.map { prefs ->
         com.example.ui.i18n.AppLanguage.fromCode(prefs[languageKey])
+    }
+
+    val lastReviewMilestoneFlow: Flow<Int> = context.emberDataStore.data.map { prefs ->
+        prefs[lastReviewMilestoneKey]?.toIntOrNull() ?: 0
+    }
+
+    suspend fun saveLastReviewMilestone(count: Int) {
+        context.emberDataStore.edit { prefs ->
+            prefs[lastReviewMilestoneKey] = count.toString()
+        }
     }
 
     suspend fun saveLanguage(language: com.example.ui.i18n.AppLanguage) {
@@ -59,6 +72,7 @@ class RolePreferences(private val context: Context) {
             fullName = prefs[pendingNameKey].orEmpty(),
             mobileNumber = prefs[pendingMobileKey].orEmpty(),
             preferredRole = UserRole.fromRaw(prefs[roleKey]),
+            vehicleType = VehicleType.fromRaw(prefs[pendingVehicleTypeKey]),
             vehicleMakeModel = prefs[pendingMakeKey].orEmpty(),
             vehicleColor = prefs[pendingColorKey].orEmpty(),
             vehiclePlate = prefs[pendingPlateKey].orEmpty(),
@@ -79,12 +93,14 @@ class RolePreferences(private val context: Context) {
         vehicleMakeModel: String = "",
         vehicleColor: String = "",
         vehiclePlate: String = "",
-        docsUploadedCount: Int = 0
+        docsUploadedCount: Int = 0,
+        vehicleType: VehicleType = VehicleType.CAR
     ) {
         context.emberDataStore.edit { prefs ->
             prefs[roleKey] = role.name
             prefs[pendingNameKey] = fullName.trim().take(80)
             prefs[pendingMobileKey] = mobileNumber.trim().take(24)
+            prefs[pendingVehicleTypeKey] = vehicleType.name
             prefs[pendingMakeKey] = vehicleMakeModel.trim().take(60)
             prefs[pendingColorKey] = vehicleColor.trim().take(30)
             prefs[pendingPlateKey] = vehiclePlate.trim().uppercase().take(20)
@@ -96,6 +112,7 @@ class RolePreferences(private val context: Context) {
         context.emberDataStore.edit { prefs ->
             prefs.remove(pendingNameKey)
             prefs.remove(pendingMobileKey)
+            prefs.remove(pendingVehicleTypeKey)
             prefs.remove(pendingMakeKey)
             prefs.remove(pendingColorKey)
             prefs.remove(pendingPlateKey)

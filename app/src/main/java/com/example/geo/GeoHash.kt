@@ -117,28 +117,66 @@ object GeoHash {
     fun calculateSuggestedFare(
         distanceKm: Double,
         etaMinutes: Int,
-        pricing: com.example.data.PricingConfig = com.example.data.PricingConfig()
+        pricing: com.example.data.PricingConfig = com.example.data.PricingConfig(),
+        vehicleType: com.example.data.VehicleType = com.example.data.VehicleType.CAR
     ): Double {
-        val raw = (pricing.baseFare + (distanceKm * pricing.perKmRate) + (etaMinutes * pricing.perMinRate)) *
-            pricing.surgeMultiplier
-        val rounded = round(raw * 2.0) / 2.0
-        return rounded.coerceIn(pricing.minFare.coerceAtLeast(1.0), 10000.0)
+        val base = if (vehicleType == com.example.data.VehicleType.MOTORCYCLE) pricing.motoBaseFare else pricing.baseFare
+        val perKm = if (vehicleType == com.example.data.VehicleType.MOTORCYCLE) pricing.motoPerKmRate else pricing.perKmRate
+        val perMin = if (vehicleType == com.example.data.VehicleType.MOTORCYCLE) pricing.motoPerMinRate else pricing.perMinRate
+        val minF = pricing.minFareFor(vehicleType)
+        val maxF = pricing.maxFareFor(vehicleType)
+        val raw = (base + (distanceKm * perKm) + (etaMinutes * perMin)) * pricing.surgeMultiplier
+        val rounded = round(raw)
+        return rounded.coerceIn(minF, maxF)
     }
 
-    // Center fallback & curated city landmarks centered near Downtown so the map
-    // and bidding flow work cleanly even before real GPS fixes arrive in emulator.
-    val DEFAULT_CITY_CENTER = LatLng(37.7785, -122.4125)
+    data class GeoBounds(
+        val minLat: Double,
+        val maxLat: Double,
+        val minLng: Double,
+        val maxLng: Double
+    )
+
+    /**
+     * Exact lat/lng bounding box of the precision-6 geohash cell enclosing (lat, lng).
+     */
+    fun cellBounds(lat: Double, lng: Double, precision: Int = 6): GeoBounds {
+        val clampedLat = lat.coerceIn(-89.9999, 89.9999)
+        val clampedLng = lng.coerceIn(-179.9999, 179.9999)
+        var latMin = -90.0
+        var latMax = 90.0
+        var lngMin = -180.0
+        var lngMax = 180.0
+        var isEven = true
+        var count = 0
+        val totalBits = precision * 5
+        while (count < totalBits) {
+            if (isEven) {
+                val mid = (lngMin + lngMax) / 2.0
+                if (clampedLng >= mid) lngMin = mid else lngMax = mid
+            } else {
+                val mid = (latMin + latMax) / 2.0
+                if (clampedLat >= mid) latMin = mid else latMax = mid
+            }
+            isEven = !isEven
+            count++
+        }
+        return GeoBounds(latMin, latMax, lngMin, lngMax)
+    }
+
+    // Center fallback & curated Cairo landmarks shown before GPS arrives or while offline.
+    val DEFAULT_CITY_CENTER = LatLng(30.0444, 31.2357)
 
     val CITY_LANDMARKS = listOf(
-        CityPlace("central_station", "Central Station", "Market & 8th Plaza", 37.7765, -122.4172),
-        CityPlace("harbor_market", "Harbor Market", "Waterfront Pier 3", 37.7955, -122.3937),
-        CityPlace("civic_tower", "Civic Tower", "Downtown Arts District", 37.7793, -122.4193),
-        CityPlace("ember_stadium", "Ember Stadium", "South Bay Gate B", 37.7680, -122.3877),
-        CityPlace("westgate_mall", "Westgate Plaza", "Van Ness Promenade", 37.7848, -122.4216),
-        CityPlace("grand_hospital", "Metro Medical", "East Entrance Drop-off", 37.7706, -122.4045),
-        CityPlace("tech_hub", "Foundry Quarter", "2nd & Howard Hub", 37.7863, -122.3991),
-        CityPlace("union_park", "Union Square", "Geary Blvd North", 37.7879, -122.4075),
-        CityPlace("sky_terminal", "Express Terminal", "Airport Shuttle Bay", 37.7618, -122.4148),
-        CityPlace("sunset_row", "Ember Heights", "Hillside Café Strip", 37.7695, -122.4290)
+        CityPlace("tahrir_sq", "Tahrir Square", "Downtown Cairo", 30.0444, 31.2357),
+        CityPlace("citystars", "Citystars Mall", "Nasr City, Cairo", 30.0729, 31.3456),
+        CityPlace("zamalek_club", "Zamalek Island", "26th of July Corridor", 30.0609, 31.2197),
+        CityPlace("cairo_airport", "Cairo Airport T3", "International Terminal", 30.1127, 31.4000),
+        CityPlace("maadi_degla", "Maadi Degla", "Road 9 & Degla Square", 29.9602, 31.2569),
+        CityPlace("new_cairo_5th", "Fifth Settlement", "90th Street, New Cairo", 30.0258, 31.4748),
+        CityPlace("mohandessin", "Mohandessin", "Gameat El Dewal St", 30.0561, 31.2010),
+        CityPlace("heliopolis_korba", "Korba, Heliopolis", "Baghdad St Plaza", 30.0908, 31.3249),
+        CityPlace("giza_pyramids", "Giza Pyramids", "Al Haram Entrance", 29.9792, 31.1342),
+        CityPlace("dokki_sq", "Dokki Square", "Tahrir St, Giza", 30.0383, 31.2121)
     )
 }
