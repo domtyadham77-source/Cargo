@@ -47,6 +47,7 @@ import com.example.data.UserRole
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
+import com.example.ui.theme.CoalVoid
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
@@ -60,7 +61,7 @@ fun EmberPrimaryButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     containerColor: Color = EmberOrange,
-    contentColor: Color = Color.White,
+    contentColor: Color = CoalVoid,
     testTag: String? = null
 ) {
     Button(
@@ -170,7 +171,7 @@ private fun RoleTab(
     testTag: String
 ) {
     val bg by animateColorAsState(if (selected) EmberOrange else Color.Transparent, label = "roleBg")
-    val fg by animateColorAsState(if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, label = "roleFg")
+    val fg by animateColorAsState(if (selected) CoalVoid else MaterialTheme.colorScheme.onSurfaceVariant, label = "roleFg")
 
     Box(
         modifier = Modifier

@@ -10,10 +10,10 @@ import androidx.compose.ui.unit.dp
 
 private val EmberCoalColorScheme = darkColorScheme(
     primary = EmberOrange,
-    onPrimary = Color.White,
+    onPrimary = CoalVoid,
     primaryContainer = EmberOrangeContainer,
     onPrimaryContainer = EmberOrangeGlow,
-    secondary = SignalAmber,
+    secondary = Bone,
     onSecondary = CoalVoid,
     secondaryContainer = SignalAmberContainer,
     onSecondaryContainer = SignalAmber,
@@ -33,9 +33,9 @@ private val EmberCoalColorScheme = darkColorScheme(
     surfaceContainerHigh = CoalElevated,
     surfaceContainerHighest = CoalBorder,
     outline = CoalBorder,
-    outlineVariant = Color(0xFF1E222A),
+    outlineVariant = Color(0xFF2B2E36),
     error = SignalRed,
-    onError = Color.White,
+    onError = Bone,
     errorContainer = SignalRedContainer,
     onErrorContainer = SignalRed
 )

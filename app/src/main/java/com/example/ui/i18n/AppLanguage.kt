@@ -525,13 +525,13 @@ fun LanguageToggleButton(
             Icon(
                 imageVector = Icons.Rounded.Language,
                 contentDescription = currentLanguage.toggleButtonLabel,
-                tint = if (isArabic) EmberOrangeGlow else Color.White,
+                tint = if (isArabic) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = currentLanguage.toggleButtonLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (isArabic) EmberOrangeGlow else Color.White,
+                color = if (isArabic) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold
             )
         }

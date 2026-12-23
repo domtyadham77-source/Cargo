@@ -101,6 +101,8 @@ test("User profiles are strictly owner-isolated", async () => {
       displayName: "Alice Rider",
       mobileNumber: "+15551234567",
       preferredRole: "RIDER",
+      hasRiderAccount: true,
+      hasCaptainAccount: false,
       vehicleMakeModel: "Honda Civic",
       vehicleColor: "Charcoal",
       vehiclePlate: "7EMR91",
@@ -112,11 +114,13 @@ test("User profiles are strictly owner-isolated", async () => {
     })
   );
 
-  // Owner partial update succeeds
+  // Owner partial update succeeds (applying for linked Captain account)
   await assertSucceeds(
     aliceDb.collection("users").doc(RIDER_UID).update({
       preferredRole: "DRIVER",
       mobileNumber: "+15559876543",
+      hasRiderAccount: true,
+      hasCaptainAccount: true,
       verificationStatus: "PENDING_REVIEW",
       docsUploadedCount: 5,
       updatedAt: pastDate(1000),

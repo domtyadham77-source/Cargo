@@ -96,6 +96,8 @@ data class UserProfile(
     val totalTrips: Long = 0L,
     val verificationStatus: String = "NONE",
     val docsUploadedCount: Long = 0L,
+    val hasRiderAccount: Boolean = false,
+    val hasCaptainAccount: Boolean = false,
     val bannedUntilMillis: Long = 0L,
     val banReason: String = "",
     val accountDisabled: Boolean = false,
@@ -108,6 +110,12 @@ data class UserProfile(
     val isCurrentlyBanned: Boolean get() = bannedUntilMillis > System.currentTimeMillis()
     val hasActiveSubscription: Boolean get() = subscriptionActiveUntilMillis > System.currentTimeMillis()
     val isVerifiedCaptain: Boolean get() = verificationStatus == "VERIFIED"
+    val riderAccountEnabled: Boolean
+        get() = hasRiderAccount || roleEnum == UserRole.RIDER
+    val captainAccountEnabled: Boolean
+        get() = hasCaptainAccount || roleEnum == UserRole.DRIVER || verificationStatus == "VERIFIED" || (!hasRiderAccount && (verificationStatus != "NONE" || docsUploadedCount > 0L))
+    val canSwitchDualAccounts: Boolean
+        get() = riderAccountEnabled && captainAccountEnabled && isVerifiedCaptain
     val vehicleSummary: String
         get() = listOf(vehicleColor, vehicleMakeModel)
             .filter { it.isNotBlank() }

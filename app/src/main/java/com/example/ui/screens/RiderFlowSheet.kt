@@ -301,7 +301,7 @@ private fun RiderPlanContent(
             StatusPill(
                 text = "${"%.1f".format(draft.distanceKm)} ${if (isAr) "كم" else "km"}",
                 containerColor = CoalElevated,
-                contentColor = Color.White
+                contentColor = MaterialTheme.colorScheme.onSurface
             )
             StatusPill(
                 text = "${draft.etaMinutes} ${if (isAr) "د" else "m"}",
@@ -414,7 +414,7 @@ private fun RiderPlanContent(
                     Icon(
                         Icons.Rounded.Remove,
                         contentDescription = "Decrease offer",
-                        tint = if (atMin) Color.White.copy(alpha = 0.35f) else Color.White
+                        tint = if (atMin) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -456,7 +456,7 @@ private fun RiderPlanContent(
                     Icon(
                         Icons.Rounded.Add,
                         contentDescription = "Increase offer",
-                        tint = if (atMax) Color.White.copy(alpha = 0.35f) else EmberOrangeGlow
+                        tint = if (atMax) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else EmberOrangeGlow
                     )
                 }
             }
@@ -522,7 +522,7 @@ private fun VehicleSelectorCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -642,7 +642,7 @@ private fun RiderBiddingContent(
                             if (isAr) "${offers.size} عرض متاح دلوقتي" else "${offers.size} live offer(s)"
                         },
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -684,7 +684,7 @@ private fun RiderBiddingContent(
                         Icon(
                             imageVector = if (ride.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
                             contentDescription = vehicleLabel,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -705,7 +705,7 @@ private fun RiderBiddingContent(
                         Text(
                             text = "${ride.pickupName} → ${ride.dropoffName}",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -958,7 +958,7 @@ private fun RiderActiveTripContent(
                     Text(
                         text = headerText,
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -1002,7 +1002,7 @@ private fun RiderActiveTripContent(
                         Text(
                             text = ride.driverName.ifBlank { if (isAr) "الكابتن" else "Assigned Captain" },
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -1059,8 +1059,8 @@ private fun RiderActiveTripContent(
                     EmberPrimaryButton(
                         text = if (isAr) "أنا جاي" else "I'm Coming",
                         onClick = onMarkComing,
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF101216),
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.background,
                         testTag = "rider_im_coming_button",
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1138,7 +1138,7 @@ private fun TripMetricTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    accentColor: Color = Color.White
+    accentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1289,9 +1289,9 @@ private fun PlacePickerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
         },
@@ -1418,7 +1418,7 @@ private fun PlacePickerDialog(
                                 Text(
                                     text = place.name,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

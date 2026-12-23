@@ -216,6 +216,7 @@ class EmberViewModel(
     private var lastApproachTargetKey: String = ""
     private var lastGpsPublishMs = 0L
     private var lastGpsPublishLoc: LatLng? = null
+    private var userManuallySwitchedRole = false
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile(currentUserId)
         .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
@@ -427,6 +428,21 @@ class EmberViewModel(
             ) {
                 rolePreferences.clearPendingProfile()
             }
+            val loaded = profileState
+                .map { (it as? UiState.Success)?.data }
+                .firstOrNull { it != null }
+            if (loaded != null && !userManuallySwitchedRole) {
+                val targetRole = when {
+                    loaded.roleEnum == UserRole.DRIVER && loaded.captainAccountEnabled -> UserRole.DRIVER
+                    loaded.roleEnum == UserRole.RIDER && loaded.riderAccountEnabled -> UserRole.RIDER
+                    loaded.captainAccountEnabled -> UserRole.DRIVER
+                    else -> UserRole.RIDER
+                }
+                if (_role.value != targetRole) {
+                    _role.value = targetRole
+                    rolePreferences.saveRole(targetRole)
+                }
+            }
         }
         viewModelScope.launch {
             pricingConfig.collect { cfg ->
@@ -546,12 +562,76 @@ class EmberViewModel(
 
     fun switchRole(newRole: UserRole) {
         if (_role.value == newRole) return
+        val profile = currentProfileOrDefault()
+        if (newRole == UserRole.DRIVER) {
+            if (!profile.captainAccountEnabled) {
+                _events.tryEmit("Create your Captain account from the Account tab first.")
+                return
+            }
+            if (!profile.isVerifiedCaptain) {
+                _events.tryEmit("Captain account is waiting for Admin approval before switching.")
+                return
+            }
+        } else {
+            if (!profile.riderAccountEnabled) {
+                _events.tryEmit("Create your Rider account from the Account tab first.")
+                return
+            }
+        }
+        userManuallySwitchedRole = true
         _role.value = newRole
         viewModelScope.launch {
             rolePreferences.saveRole(newRole)
             repository.updatePreferredRole(newRole)
             if (newRole == UserRole.RIDER && _driverOnline.value) {
                 setDriverOnline(false)
+            }
+        }
+    }
+
+    fun createLinkedRiderAccount() {
+        val profile = currentProfileOrDefault()
+        userManuallySwitchedRole = true
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.activateLinkedRiderAccount()
+            _isBusy.value = false
+            res.onSuccess {
+                _role.value = UserRole.RIDER
+                rolePreferences.saveRole(UserRole.RIDER)
+                if (_driverOnline.value) setDriverOnline(false)
+                _selectedTab.value = AppTab.MAP
+                _events.tryEmit(
+                    if (profile.isVerifiedCaptain) "Rider account activated! Switch accounts anytime from Account."
+                    else "Rider account activated with your same info!"
+                )
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not create Rider account."))
+            }
+        }
+    }
+
+    fun submitLinkedCaptainUpgrade(
+        vehicleType: VehicleType,
+        makeModel: String,
+        color: String,
+        plate: String
+    ) {
+        val docsCount = _captainDocs.value.count
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitLinkedCaptainApplication(
+                vehicleType = vehicleType,
+                makeModel = makeModel,
+                color = color,
+                plate = plate,
+                docsCount = docsCount
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit("Captain application sent! Wait for Admin approval to switch between Rider & Captain.")
+            }.onFailure {
+                _events.tryEmit(it.localizedMessage ?: "Complete vehicle details and all 5 photos first.")
             }
         }
     }

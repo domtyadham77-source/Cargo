@@ -110,10 +110,10 @@ fun LiveOsmMap(
 
     val drawables = remember(context) {
         MapMarkerDrawables(
-            userPin = createCirclePinDrawable(context, 0xFFF97316.toInt(), 0x44F97316, 28),
+            userPin = createCirclePinDrawable(context, 0xFFFF5A1F.toInt(), 0x44FF5A1F, 28),
             pickupPin = createCirclePinDrawable(context, 0xFF22C55E.toInt(), 0x4422C55E, 32),
-            dropoffPin = createSquarePinDrawable(context, 0xFFF97316.toInt(), 0x44F97316, 32),
-            radarPin = createCirclePinDrawable(context, 0xFFFB923C.toInt(), 0x55F97316, 26),
+            dropoffPin = createSquarePinDrawable(context, 0xFFFF5A1F.toInt(), 0x44FF5A1F, 32),
+            radarPin = createCirclePinDrawable(context, 0xFFFF7A4A.toInt(), 0x55FF5A1F, 26),
             nearbyCar = createCarDrawable(context, 0xFF22C55E.toInt()),
             activeDriverArrow = createDriverArrowDrawable(context)
         )
@@ -228,8 +228,8 @@ fun LiveOsmMap(
                                     GeoPoint(b.maxLat, b.maxLng),
                                     GeoPoint(b.minLat, b.maxLng)
                                 )
-                                fillPaint.color = if (isCenter) 0x20F97316 else 0x0BF97316
-                                outlinePaint.color = if (isCenter) 0xAAF97316.toInt() else 0x44F97316
+                                fillPaint.color = if (isCenter) 0x20FF5A1F else 0x0BFF5A1F
+                                outlinePaint.color = if (isCenter) 0xAAFF5A1F.toInt() else 0x44FF5A1F
                                 outlinePaint.strokeWidth = if (isCenter) 4f else 2f
                                 infoWindow = null
                             }
@@ -248,7 +248,7 @@ fun LiveOsmMap(
                 if (mainGeo.size >= 2) {
                     val halo = Polyline(map).apply {
                         setPoints(mainGeo)
-                        outlinePaint.color = 0x55F97316
+                        outlinePaint.color = 0x55FF5A1F
                         outlinePaint.strokeWidth = 22f
                         outlinePaint.strokeCap = Paint.Cap.ROUND
                         outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -256,7 +256,7 @@ fun LiveOsmMap(
                     }
                     val core = Polyline(map).apply {
                         setPoints(mainGeo)
-                        outlinePaint.color = 0xFFF97316.toInt()
+                        outlinePaint.color = 0xFFFF5A1F.toInt()
                         outlinePaint.strokeWidth = 10f
                         outlinePaint.strokeCap = Paint.Cap.ROUND
                         outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -362,12 +362,12 @@ fun LiveOsmMap(
         Text(
             text = if (useDarkTiles) "© OpenStreetMap · CARTO" else "© OpenStreetMap",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = if (useDarkTiles) Color.White.copy(alpha = 0.65f) else Color.Black.copy(alpha = 0.72f),
+            color = if (useDarkTiles) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f) else MaterialTheme.colorScheme.background.copy(alpha = 0.80f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 8.dp, bottom = 6.dp)
                 .background(
-                    color = if (useDarkTiles) Color.Black.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.65f),
+                    color = if (useDarkTiles) MaterialTheme.colorScheme.background.copy(alpha = 0.55f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(6.dp)
                 )
                 .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -503,7 +503,7 @@ private fun createDriverArrowDrawable(context: Context): BitmapDrawable {
         strokeJoin = Paint.Join.ROUND
     }
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF97316.toInt()
+        color = 0xFFFF5A1F.toInt()
         style = Paint.Style.FILL
     }
     canvas.drawPath(path, strokePaint)

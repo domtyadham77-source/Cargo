@@ -109,6 +109,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     put("totalTrips", 0L)
                     put("verificationStatus", nextStatus)
                     put("docsUploadedCount", safeDocs.toLong())
+                    put("hasRiderAccount", initialRole == UserRole.RIDER)
+                    put("hasCaptainAccount", initialRole == UserRole.DRIVER || safeDocs > 0)
                     put("bannedUntilMillis", 0L)
                     put("accountDisabled", false)
                     put("subscriptionActiveUntilMillis", 0L)
@@ -122,6 +124,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
                     put("preferredRole", initialRole.name)
                     put("vehicleType", vehicleType.name)
+                    if (initialRole == UserRole.RIDER) put("hasRiderAccount", true)
+                    if (initialRole == UserRole.DRIVER || safeDocs > 0) put("hasCaptainAccount", true)
                     if (cleanMake.isNotEmpty()) put("vehicleMakeModel", cleanMake)
                     if (cleanColor.isNotEmpty()) put("vehicleColor", cleanColor)
                     if (cleanPlate.isNotEmpty()) put("vehiclePlate", cleanPlate)
@@ -167,9 +171,69 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
+            val updates = buildMap<String, Any> {
+                put("preferredRole", role.name)
+                if (role == UserRole.RIDER) put("hasRiderAccount", true)
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun activateLinkedRiderAccount(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
             db.collection("users").document(uid).update(
                 mapOf(
-                    "preferredRole" to role.name,
+                    "hasRiderAccount" to true,
+                    "hasCaptainAccount" to true,
+                    "preferredRole" to UserRole.RIDER.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitLinkedCaptainApplication(
+        vehicleType: VehicleType,
+        makeModel: String,
+        color: String,
+        plate: String,
+        docsCount: Int
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        val cleanMake = makeModel.trim().take(60)
+        val cleanColor = color.trim().take(30)
+        val cleanPlate = plate.trim().uppercase().take(20)
+        val safeDocs = docsCount.coerceIn(0, 5)
+        if (cleanMake.length < 3 || cleanColor.length < 2 || cleanPlate.length < 3 || safeDocs < 5) {
+            return Result.failure(IllegalArgumentException("Complete vehicle details and all 5 required documents first."))
+        }
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "hasRiderAccount" to true,
+                    "hasCaptainAccount" to true,
+                    "vehicleType" to vehicleType.name,
+                    "vehicleMakeModel" to cleanMake,
+                    "vehicleColor" to cleanColor,
+                    "vehiclePlate" to cleanPlate,
+                    "docsUploadedCount" to safeDocs.toLong(),
+                    "verificationStatus" to "PENDING_REVIEW",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

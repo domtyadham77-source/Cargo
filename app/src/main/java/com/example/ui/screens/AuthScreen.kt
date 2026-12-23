@@ -223,7 +223,7 @@ fun AuthScreen(
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0x660B0C0E), Color(0xBB0B0C0E), CoalVoid)
+                        colors = listOf(Color(0x6617181B), Color(0xCC17181B), CoalVoid)
                     )
                 )
         )
@@ -265,7 +265,7 @@ fun AuthScreen(
                         Text(
                             text = strings.appName,
                             style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = strings.brandTagline,
@@ -332,7 +332,7 @@ fun AuthScreen(
                         else -> strings.createRiderTitle
                     },
                     style = MaterialTheme.typography.displaySmall,
-                    color = Color.White
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = when {
@@ -596,7 +596,7 @@ fun AuthScreen(
                                     Text(
                                         text = strings.vehicleDetails,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -761,7 +761,7 @@ fun AuthScreen(
                                     Text(
                                         text = providerNotice.orEmpty(),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -788,7 +788,7 @@ fun AuthScreen(
                             text = if (isGoogleLoading) strings.connectingGoogle
                             else if (captainForm) strings.continueGoogleCaptain else strings.continueGoogleRider,
                             enabled = !isGoogleLoading,
-                            accentColor = Color.White,
+                            accentColor = MaterialTheme.colorScheme.onSurface,
                             testTag = "google_sign_in_button",
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
@@ -869,7 +869,7 @@ private fun PasswordRecoveryDialog(
         title = {
             Text(
                 text = if (isRtl) "استعادة كلمة المرور" else "Password Recovery",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -910,7 +910,7 @@ private fun PasswordRecoveryDialog(
                             )
                             EmberOutlinedButton(
                                 text = if (isRtl) "نسخ الرقم" else "Copy",
-                                accentColor = Color.White,
+                                accentColor = MaterialTheme.colorScheme.onSurface,
                                 testTag = "recovery_copy_admin_button",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -1034,7 +1034,7 @@ private fun PasswordRecoveryDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (isRtl) "إغلاق" else "Close", color = Color.White)
+                Text(if (isRtl) "إغلاق" else "Close", color = MaterialTheme.colorScheme.onSurface)
             }
         }
     )
@@ -1096,7 +1096,7 @@ private fun OutsideRoleCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (selected) Color.White else TextSecondary,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else TextSecondary,
                 fontWeight = FontWeight.Bold
             )
             Text(
@@ -1117,7 +1117,7 @@ private fun AuthSegmentButton(
     onClick: () -> Unit
 ) {
     val bg by animateColorAsState(if (selected) EmberOrange else Color.Transparent, label = "authTabBg")
-    val fg by animateColorAsState(if (selected) Color.White else TextSecondary, label = "authTabFg")
+    val fg by animateColorAsState(if (selected) CoalVoid else TextSecondary, label = "authTabFg")
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))

@@ -72,6 +72,8 @@ service cloud.firestore {
              data.totalTrips is int && data.totalTrips >= 0 &&
              (!('verificationStatus' in data) || data.verificationStatus in ['NONE', 'PENDING_REVIEW', 'VERIFIED', 'REJECTED']) &&
              (!('docsUploadedCount' in data) || (data.docsUploadedCount is int && data.docsUploadedCount >= 0 && data.docsUploadedCount <= 5)) &&
+             (!('hasRiderAccount' in data) || data.hasRiderAccount is bool) &&
+             (!('hasCaptainAccount' in data) || data.hasCaptainAccount is bool) &&
              (!('bannedUntilMillis' in data) || (data.bannedUntilMillis is int && data.bannedUntilMillis >= 0)) &&
              isValidOptionalString(data, 'banReason', 200) &&
              (!('accountDisabled' in data) || data.accountDisabled is bool) &&
@@ -232,7 +234,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'preferredRole', 'ratingAvg', 'ratingCount', 'totalTrips', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'ratingAvg', 'ratingCount', 'totalTrips', 'verificationStatus', 'docsUploadedCount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'ratingAvg', 'ratingCount', 'totalTrips', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'createdAt', 'updatedAt']) &&
                        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW']) &&
                        (!('bannedUntilMillis' in incoming()) || incoming().bannedUntilMillis == 0) &&
                        (!('accountDisabled' in incoming()) || incoming().accountDisabled == false) &&
@@ -247,7 +249,7 @@ service cloud.firestore {
                          // Owner updates own profile (cannot unban, self-verify, or extend subscription)
                          (request.auth.uid == userId &&
                           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW'] || incoming().verificationStatus == existing().verificationStatus) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'ratingAvg', 'ratingCount', 'totalTrips', 'verificationStatus', 'docsUploadedCount', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'ratingAvg', 'ratingCount', 'totalTrips', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'updatedAt'])) ||
                          // Admin moderates verification, bans, soft-deletes, or manages subscriptions
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'updatedAt'])) ||

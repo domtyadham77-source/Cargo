@@ -181,7 +181,7 @@ fun AdminDashboardScreen(
                     Text(
                         text = if (isAr) "أدمن كار جو" else strings.adminConsole,
                         style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -206,7 +206,7 @@ fun AdminDashboardScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AdminKpiCard(if (isAr) "كباتن" else "Captains", "$captainsCount", EmberOrangeGlow, Modifier.weight(1f))
-            AdminKpiCard(if (isAr) "ركاب" else "Riders", "$ridersCount", Color.White, Modifier.weight(1f))
+            AdminKpiCard(if (isAr) "ركاب" else "Riders", "$ridersCount", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
             AdminKpiCard(if (isAr) "انتظار" else strings.kpiPending, "$pendingCount", if (pendingCount > 0) SignalAmber else TextSecondary, Modifier.weight(1f))
             AdminKpiCard(if (isAr) "مكتملة" else strings.kpiDone, "$completedCount", SignalGreen, Modifier.weight(1f))
         }
@@ -221,7 +221,7 @@ fun AdminDashboardScreen(
             AdminSection.entries.forEach { section ->
                 val selected = activeSection == section
                 val bg by animateColorAsState(if (selected) EmberOrange else CoalCard, label = "admBg")
-                val fg by animateColorAsState(if (selected) Color.White else TextSecondary, label = "admFg")
+                val fg by animateColorAsState(if (selected) MaterialTheme.colorScheme.onPrimary else TextSecondary, label = "admFg")
                 val sectionLabel = when (section) {
                     AdminSection.PRICING -> strings.adminTabPricing
                     AdminSection.CAPTAINS -> if (isAr) "الحسابات" else "Accounts"
@@ -407,7 +407,7 @@ private fun PricingEditorSection(
                     Text(
                         text = if (isAr) "الاشتراك الشهري للكابتن" else "Captain Monthly Subscription",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -429,7 +429,7 @@ private fun PricingEditorSection(
                         Text(
                             text = if (isAr) "إلزام الكباتن بالاشتراك" else "Enforce subscription to work",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (isAr) "عند التفعيل، الكابتن اللي اشتراكه منتهي مش هيستقبل طلبات"
@@ -442,7 +442,7 @@ private fun PricingEditorSection(
                         checked = enforceSub,
                         onCheckedChange = { enforceSub = it },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
+                            checkedThumbColor = MaterialTheme.colorScheme.onSurface,
                             checkedTrackColor = SignalGreen,
                             uncheckedTrackColor = CoalElevated
                         ),
@@ -466,7 +466,7 @@ private fun PricingEditorSection(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.AttachMoney, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.liveFareFormula, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(strings.liveFareFormula, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 }
 
                 // Quick currency toggle
@@ -490,7 +490,7 @@ private fun PricingEditorSection(
                 // Car Rates
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(18.dp))
-                    Text(if (isAr) "أسعار العربية" else "Car Rates", style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(if (isAr) "أسعار العربية" else "Car Rates", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -547,7 +547,7 @@ private fun PricingEditorSection(
                 // Motorcycle Rates
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.TwoWheeler, contentDescription = null, tint = SignalGreen, modifier = Modifier.size(18.dp))
-                    Text(if (isAr) "أسعار الموتوسيكل" else "Motorcycle Rates", style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(if (isAr) "أسعار الموتوسيكل" else "Motorcycle Rates", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -601,7 +601,7 @@ private fun PricingEditorSection(
 
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(strings.surgeMultiplier, style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        Text(strings.surgeMultiplier, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             text = "${"%.1f".format(draftConfig.surgeMultiplier)}x",
                             style = MaterialTheme.typography.labelLarge,
@@ -722,7 +722,7 @@ private fun AccountModerationSection(
                 Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.height(8.dp))
-                    Text(strings.emptyFilter, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text(strings.emptyFilter, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         } else {
@@ -749,7 +749,7 @@ private fun AccountModerationSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(user.displayName, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(user.displayName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     val vt = if (isAr) user.vehicleTypeEnum.labelAr else user.vehicleTypeEnum.labelEn
                                     Text(
                                         text = "${user.preferredRole} · $vt · ${user.docsUploadedCount}/5 · ★${"%.1f".format(user.ratingAvg)}",
@@ -892,7 +892,7 @@ private fun AccountModerationSection(
             onDismissRequest = { userToDelete = null },
             containerColor = CoalSurface,
             title = {
-                Text(if (isAr) "حذف الحساب؟" else "Delete account?", color = Color.White)
+                Text(if (isAr) "حذف الحساب؟" else "Delete account?", color = MaterialTheme.colorScheme.onSurface)
             },
             text = {
                 Text(
@@ -914,7 +914,7 @@ private fun AccountModerationSection(
             },
             dismissButton = {
                 TextButton(onClick = { userToDelete = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (isAr) "إلغاء" else "Cancel", color = Color.White)
+                    Text(if (isAr) "إلغاء" else "Cancel", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         )
@@ -957,7 +957,7 @@ private fun AdminAlertsSection(
                     Text(
                         text = if (isAr) "إرسال إشعار للكل أو لمستخدم محدد" else "Send Notification (Broadcast or Direct)",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -981,7 +981,7 @@ private fun AdminAlertsSection(
                         modifier = Modifier.heightIn(min = 48.dp).testTag("admin_alert_target_all")
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                            Text(if (isAr) "الكل (جميع المستخدمين)" else "All Users", style = MaterialTheme.typography.labelLarge, color = if (allSelected) SignalGreen else Color.White)
+                            Text(if (isAr) "الكل (جميع المستخدمين)" else "All Users", style = MaterialTheme.typography.labelLarge, color = if (allSelected) SignalGreen else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     users.forEach { u ->
@@ -998,7 +998,7 @@ private fun AdminAlertsSection(
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                Text(u.displayName, style = MaterialTheme.typography.labelMedium, color = if (sel) EmberOrangeGlow else Color.White, maxLines = 1)
+                                Text(u.displayName, style = MaterialTheme.typography.labelMedium, color = if (sel) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface, maxLines = 1)
                             }
                         }
                     }
@@ -1060,7 +1060,7 @@ private fun AdminReviewsSection(
                         text = if (isAr) "لسه مفيش تقييمات عملاء — هتظهر بعد كل 5 رحلات"
                         else "No customer reviews yet — prompted after every 5 trips.",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -1080,7 +1080,7 @@ private fun AdminReviewsSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(review.userName, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text(review.userName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                                     StatusPill(
                                         text = if (review.userRole == UserRole.DRIVER.name) (if (isAr) "كابتن" else "Captain") else (if (isAr) "راكب" else "Rider"),
                                         containerColor = CoalElevated,
@@ -1094,7 +1094,7 @@ private fun AdminReviewsSection(
                                 }
                             }
                             if (review.comment.isNotBlank()) {
-                                Text(review.comment, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f))
+                                Text(review.comment, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f))
                             }
                             if (review.ratedOnPlay) {
                                 StatusPill(
@@ -1143,7 +1143,7 @@ private fun AdminRidesSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(strings.noRidesYet, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text(strings.noRidesYet, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         } else {
@@ -1167,9 +1167,9 @@ private fun AdminRidesSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 StatusPill(ride.statusEnum.label, statusColors.first, statusColors.second)
-                                Text("$currencyLabel ${"%.0f".format(ride.displayFare)}", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("$currencyLabel ${"%.0f".format(ride.displayFare)}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                             }
-                            Text("${ride.pickupName} → ${ride.dropoffName}", style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${ride.pickupName} → ${ride.dropoffName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 text = "Rider: ${ride.riderName}" + if (ride.driverName.isNotBlank()) " · Captain: ${ride.driverName}" else "",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1224,7 +1224,7 @@ private fun AdminRecoveryCodesSection(
                     Text(
                         text = if (isAr) "أكواد استعادة 15 حرف ورقم" else "15-Char Recovery Codes",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1260,7 +1260,7 @@ private fun AdminRecoveryCodesSection(
                                     Text(
                                         text = u.displayName,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) EmberOrangeGlow else Color.White,
+                                        color = if (selected) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1
                                     )
                                 }
@@ -1361,7 +1361,7 @@ private fun AdminRecoveryCodesSection(
                             Text(
                                 text = rc.targetContact,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)

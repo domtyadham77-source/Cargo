@@ -175,13 +175,13 @@ fun DriverFlowSheet(
                                 if (isAr) "في انتظار موافقة الأدمن" else "Approval Required"
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = blockedReason,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.9f)
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
                         )
                     }
                 }
@@ -210,7 +210,7 @@ fun DriverFlowSheet(
                     Text(
                         text = if (isOnline) "Online · Dispatch Radar Active" else "You are Offline",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Sector #$geohashCell · 3×3 cell grid · ${profile.vehicleSummary}",
@@ -224,7 +224,7 @@ fun DriverFlowSheet(
                     checked = isOnline,
                     onCheckedChange = onToggleOnline,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = MaterialTheme.colorScheme.onSurface,
                         checkedTrackColor = SignalGreen,
                         uncheckedTrackColor = CoalElevated
                     ),
@@ -257,7 +257,7 @@ fun DriverFlowSheet(
                     Text(
                         text = "${profile.vehicleSummary} · ${profile.vehiclePlate}",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -296,7 +296,7 @@ fun DriverFlowSheet(
                     Text(
                         text = if (isAr) "جاري البحث في قطاع #$geohashCell" else "Scanning sector #$geohashCell",
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -360,7 +360,7 @@ private fun DriverRadarRideCard(
                         Text(
                             text = ride.riderName,
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -453,7 +453,7 @@ private fun DriverRadarRideCard(
                     text = if (isAr) "عرض آخر" else "Custom",
                     enabled = !isBusy,
                     onClick = { customExpanded = !customExpanded },
-                    accentColor = Color.White,
+                    accentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1.3f)
                 )
             }
@@ -570,7 +570,7 @@ private fun DriverActiveTripCard(
                     Text(
                         text = ride.riderName,
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (ride.note.isNotBlank()) ride.note else "Passenger waiting at pickup",
@@ -666,7 +666,7 @@ private fun DriverCompletedRatingCard(
             Text(
                 text = if (isAr) "تم إنهاء الرحلة!" else "Trip Completed!",
                 style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold
             )
             Text(

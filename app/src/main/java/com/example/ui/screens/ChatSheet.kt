@@ -118,7 +118,7 @@ fun ChatBottomSheet(
                     Text(
                         text = peerName.ifBlank { "Trip Chat" },
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "${ride.pickupName} → ${ride.dropoffName}",
@@ -128,7 +128,7 @@ fun ChatBottomSheet(
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("close_chat_button")) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close chat", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = "Close chat", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
 
@@ -178,13 +178,13 @@ fun ChatBottomSheet(
                                 Text(
                                     text = msg.text,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White
+                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = ts,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isMine) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -256,7 +256,7 @@ fun ChatBottomSheet(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Send message",
-                            tint = Color.White,
+                            tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }

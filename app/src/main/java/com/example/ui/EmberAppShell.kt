@@ -9,12 +9,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,13 +76,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.RideStatus
 import com.example.data.UiState
 import com.example.data.UserRole
@@ -90,7 +96,6 @@ import com.example.notifications.CargoNotifier
 import com.example.service.TripTrackingService
 import com.example.ui.components.LiveOsmMap
 import com.example.ui.components.MapPickTarget
-import com.example.ui.components.RoleSwitcherPill
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LanguageToggleButton
 import com.example.ui.i18n.LocalAppLanguage
@@ -470,7 +475,7 @@ fun EmberAppShell(
                     Snackbar(
                         snackbarData = data,
                         containerColor = CoalCard,
-                        contentColor = Color.White,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         actionColor = EmberOrangeGlow,
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -555,7 +560,7 @@ fun EmberAppShell(
                                     }
                                 )
 
-                                // Floating Top Bar: Role Switcher + Language + GPS Recenter
+                                // Floating Top Bar: Brand + Active Mode Badge + Language + GPS Recenter
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -564,10 +569,34 @@ fun EmberAppShell(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    RoleSwitcherPill(
-                                        currentRole = role,
-                                        onSelectRole = { viewModel.switchRole(it) }
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = CoalCard.copy(alpha = 0.94f),
+                                        border = BorderStroke(1.dp, CoalBorder),
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.testTag("active_role_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_cargo_icon_art_1797992455647),
+                                                contentDescription = strings.appName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                            )
+                                            Text(
+                                                text = if (role == UserRole.RIDER) strings.rider else strings.driver,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = EmberOrangeGlow,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
 
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -590,7 +619,7 @@ fun EmberAppShell(
                                                 Icon(
                                                     imageVector = Icons.Rounded.MyLocation,
                                                     contentDescription = "Center GPS",
-                                                    tint = if (hasLocationPermission) EmberOrangeGlow else Color.White,
+                                                    tint = if (hasLocationPermission) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                             }
@@ -618,7 +647,7 @@ fun EmberAppShell(
                                             Icon(
                                                 imageVector = Icons.Rounded.Layers,
                                                 contentDescription = strings.toggleMapStyle,
-                                                tint = if (useDarkMapTiles) EmberOrangeGlow else Color.White,
+                                                tint = if (useDarkMapTiles) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -636,7 +665,7 @@ fun EmberAppShell(
                                             Icon(
                                                 imageVector = Icons.Rounded.ZoomOutMap,
                                                 contentDescription = strings.fitRoute,
-                                                tint = Color.White,
+                                                tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -677,7 +706,7 @@ fun EmberAppShell(
                                             Text(
                                                 text = "$label · ${"%.1f".format(etaInfo.first)} ${strings.kmShort} · ${etaInfo.second} ${strings.minShort}",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = Color.White
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -712,7 +741,7 @@ fun EmberAppShell(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
                                                     contentDescription = strings.cancel,
-                                                    tint = Color.White,
+                                                    tint = MaterialTheme.colorScheme.onSurface,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -814,6 +843,12 @@ fun EmberAppShell(
                     AppTab.ACCOUNT -> AccountScreen(
                         profile = profile,
                         email = userEmail,
+                        activeRole = role,
+                        isAdmin = viewModel.isAdmin,
+                        onOpenAdmin = { viewModel.selectTab(AppTab.ADMIN) },
+                        onSwitchRole = viewModel::switchRole,
+                        onCreateRiderAccount = viewModel::createLinkedRiderAccount,
+                        onSubmitCaptainUpgrade = viewModel::submitLinkedCaptainUpgrade,
                         hasLocationPermission = hasLocationPermission,
                         isBusy = isBusy,
                         docsStore = viewModel.captainDocsStore,
@@ -900,7 +935,7 @@ fun EmberAppShell(
                 Text(
                     text = if (isAr) "قيّم تطبيق كار جو" else "Rate Cargo App",
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
             },

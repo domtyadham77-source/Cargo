@@ -29,7 +29,10 @@ import com.example.data.ActiveDriver
 import com.example.data.Ride
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
+import com.example.ui.theme.Bone
+import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
+import com.example.ui.theme.CoalVoid
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeGlow
 import com.example.ui.theme.MapBlock
@@ -42,7 +45,7 @@ import com.example.ui.theme.MapWater
 import com.example.ui.theme.SignalGreen
 
 /**
- * Custom Black Coal & Ember Orange GPS vector map canvas.
+ * Custom Graphite, Bone & Ignition Orange GPS vector map canvas.
  * Projects real latitude/longitude coordinates cleanly onto an atmospheric urban night grid
  * with zero external API key dependencies. Can be swapped seamlessly for Google Maps SDK later.
  */
@@ -234,7 +237,7 @@ fun CityMapCanvas(
                 drawCircle(color = SignalGreen.copy(alpha = 0.22f), radius = 12.dp.toPx(), center = pt)
                 rotate(degrees = drv.bearing.toFloat(), pivot = pt) {
                     drawRoundRect(
-                        color = Color(0xFF101318),
+                        color = CoalVoid,
                         topLeft = Offset(pt.x - 5.dp.toPx(), pt.y - 8.dp.toPx()),
                         size = Size(10.dp.toPx(), 16.dp.toPx()),
                         cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
@@ -251,7 +254,7 @@ fun CityMapCanvas(
             // 11. Active landmark dots (subtle city context)
             GeoHash.CITY_LANDMARKS.forEach { spot ->
                 val pt = project(spot.lat, spot.lng)
-                drawCircle(color = Color(0xFF3E4556), radius = 2.5.dp.toPx(), center = pt)
+                drawCircle(color = CoalBorder, radius = 2.5.dp.toPx(), center = pt)
             }
 
             // 12. User / Driver live pulsing location pin
@@ -261,14 +264,14 @@ fun CityMapCanvas(
                 radius = 10.dp.toPx() + pulse * 18.dp.toPx(),
                 center = userPt
             )
-            drawCircle(color = Color.White, radius = 6.dp.toPx(), center = userPt)
+            drawCircle(color = Bone, radius = 6.dp.toPx(), center = userPt)
             drawCircle(color = EmberOrange, radius = 4.dp.toPx(), center = userPt)
 
             // 13. Pickup pin
             if (pickup != null) {
                 val pPt = project(pickup.lat, pickup.lng)
                 drawCircle(color = SignalGreen.copy(alpha = 0.25f), radius = 15.dp.toPx(), center = pPt)
-                drawCircle(color = Color.White, radius = 8.dp.toPx(), center = pPt)
+                drawCircle(color = Bone, radius = 8.dp.toPx(), center = pPt)
                 drawCircle(color = SignalGreen, radius = 5.dp.toPx(), center = pPt)
             }
 
@@ -277,7 +280,7 @@ fun CityMapCanvas(
                 val dPt = project(dropoff.lat, dropoff.lng)
                 drawCircle(color = EmberOrange.copy(alpha = 0.28f), radius = 16.dp.toPx(), center = dPt)
                 drawRoundRect(
-                    color = Color.White,
+                    color = Bone,
                     topLeft = Offset(dPt.x - 8.dp.toPx(), dPt.y - 8.dp.toPx()),
                     size = Size(16.dp.toPx(), 16.dp.toPx()),
                     cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
@@ -306,15 +309,15 @@ fun CityMapCanvas(
                         lineTo(drvPt.x - 9.dp.toPx(), drvPt.y + 9.dp.toPx())
                         close()
                     }
-                    drawPath(arrow, color = Color.White, style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round))
+                    drawPath(arrow, color = Bone, style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round))
                     drawPath(arrow, color = EmberOrange)
                 }
             }
 
-            // 16. Atmospheric vignette blending edges seamlessly into coal sheet
+            // 16. Atmospheric vignette blending edges seamlessly into graphite sheet
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xBB0B0C0E), Color.Transparent, Color.Transparent, Color(0xDD0B0C0E)),
+                    colors = listOf(Color(0xBB17181B), Color.Transparent, Color.Transparent, Color(0xDD17181B)),
                     startY = 0f,
                     endY = h
                 )

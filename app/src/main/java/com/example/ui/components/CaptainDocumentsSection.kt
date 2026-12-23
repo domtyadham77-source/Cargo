@@ -182,7 +182,7 @@ fun CaptainDocumentsSection(
                     Text(
                         text = strings.docsHeaderTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -368,7 +368,7 @@ fun CaptainDocumentsSection(
             onDismissRequest = { activeSheetSlot = null },
             sheetState = sheetState,
             containerColor = CoalSurface,
-            contentColor = Color.White
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
                 modifier = Modifier
@@ -386,7 +386,7 @@ fun CaptainDocumentsSection(
                         CaptainDocSlot.LICENSE_BACK -> strings.licenseBack
                     },
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = when (sheetSlot) {
@@ -413,7 +413,7 @@ fun CaptainDocumentsSection(
                     icon = Icons.Rounded.PhotoLibrary,
                     title = strings.chooseGallery,
                     subtitle = "",
-                    accentColor = Color.White,
+                    accentColor = MaterialTheme.colorScheme.onSurface,
                     testTag = "source_gallery_${sheetSlot.fileKey}",
                     onClick = { launchGallery(sheetSlot) }
                 )
@@ -500,7 +500,7 @@ private fun SelfieUploadCard(
                     Text(
                         text = strings.captainSelfie,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     if (bitmap != null) {
@@ -631,7 +631,7 @@ private fun DocumentSlotCard(
                                 .padding(6.dp)
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xCC0B0C0E)),
+                                .background(Color(0xCC17181B)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -669,7 +669,7 @@ private fun DocumentSlotCard(
                 Text(
                     text = shortLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
