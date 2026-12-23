@@ -79,14 +79,71 @@ object ServiceArea {
         return inside
     }
 
+    enum class BuildingSector(
+        val id: String,
+        val titleAr: String,
+        val titleEn: String,
+        val subtitleAr: String,
+        val subtitleEn: String,
+        val badgeText: String
+    ) {
+        BLOCK_900("block_900", "بلوك 900", "Block 900", "عمارات 900 – 938", "Buildings 900 – 938", "900"),
+        BLOCK_800("block_800", "بلوك 800", "Block 800", "عمارات 800 – 898", "Buildings 800 – 898", "800"),
+        BLOCK_700("block_700", "بلوك 700", "Block 700", "عمارات 701 – 799", "Buildings 701 – 799", "700"),
+        BLOCK_T("block_t", "بلوك T", "Block T (Old T)", "عماير Old T", "Old T buildings", "T"),
+        BLOCK_U("block_u", "بلوك U", "Block U (Old U)", "عماير Old U والامتداد", "Old U & Extension", "U"),
+        BLOCK_S("block_s", "بلوك S", "Block S", "عماير قطاع S", "Sector S buildings", "S"),
+        BLOCK_600("block_600", "بلوك 600", "Block 600", "عمارات 601 – 618", "Buildings 601 – 618", "600"),
+        BLOCK_500("block_500", "بلوك 500", "Block 500", "عمارات 501 – 576", "Buildings 501 – 576", "500"),
+        BLOCK_400("block_400", "بلوك 400", "Block 400", "عمارات 402 – 468", "Buildings 402 – 468", "400"),
+        BLOCK_100_200("block_100_200", "بلوك 100 – 200", "Block 100–200", "عمارات 101 – 208", "Buildings 101 – 208", "100+"),
+        BLOCK_UNDER_100("block_50", "عمارات 53 – 58", "Buildings 53–58", "قطاع 50 · مدينة المستقبل", "Sector 50 · Mostakbal", "50"),
+        HUBS("hubs", "المعالم والمناطق", "City Hubs", "المستقبل · الشروق · العبور", "Mostakbal · Shorouk · Obour", "★")
+    }
+
+    data class SectorGroup(
+        val sector: BuildingSector,
+        val places: List<CityPlace>
+    )
+
+    private data class IndexedBuilding(
+        val place: CityPlace,
+        val sector: BuildingSector,
+        val sortNum: Int,
+        val rawName: String
+    )
+
     @Volatile
     private var loadedBuildings: List<CityPlace> = emptyList()
+
+    @Volatile
+    private var loadedBySector: Map<BuildingSector, List<CityPlace>> = emptyMap()
+
+    private fun resolveSector(category: String, rawName: String): BuildingSector = when (category) {
+        "Old T" -> BuildingSector.BLOCK_T
+        "Old U", "Old U Ext" -> BuildingSector.BLOCK_U
+        "S" -> BuildingSector.BLOCK_S
+        else -> {
+            val num = rawName.takeWhile { it.isDigit() }.toIntOrNull()
+            when {
+                num == null -> BuildingSector.BLOCK_UNDER_100
+                num >= 900 -> BuildingSector.BLOCK_900
+                num >= 800 -> BuildingSector.BLOCK_800
+                num >= 700 -> BuildingSector.BLOCK_700
+                num >= 600 -> BuildingSector.BLOCK_600
+                num >= 500 -> BuildingSector.BLOCK_500
+                num >= 400 -> BuildingSector.BLOCK_400
+                num >= 100 -> BuildingSector.BLOCK_100_200
+                else -> BuildingSector.BLOCK_UNDER_100
+            }
+        }
+    }
 
     /** Loads all 692 El-Mostakbal City buildings bundled in assets/mostakbal_buildings.csv. */
     fun loadBuildings(context: Context) {
         if (loadedBuildings.isNotEmpty()) return
         try {
-            val parsed = ArrayList<CityPlace>(700)
+            val indexed = ArrayList<IndexedBuilding>(700)
             context.assets.open("mostakbal_buildings.csv").use { stream ->
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                     reader.readLine() // skip header
@@ -99,37 +156,59 @@ object ServiceArea {
                         val category = cols[2].trim()
                         val lat = cols[3].trim().toDoubleOrNull() ?: continue
                         val lng = cols[4].trim().toDoubleOrNull() ?: continue
-                        val tag = cols.getOrNull(5)?.trim().orEmpty()
+                        val addressCol = cols.getOrNull(5)?.trim().orEmpty()
+                        val isDuplicate = cols.getOrNull(6)?.trim().equals("yes", ignoreCase = true)
                         if (!contains(lat, lng)) continue
-                        val suffix = when (tag) {
-                            "S" -> " (جنوب)"
-                            "N" -> " (شمال)"
-                            else -> ""
+
+                        val sector = resolveSector(category, rawName)
+                        val sortNum = rawName.takeWhile { it.isDigit() }.toIntOrNull() ?: Int.MAX_VALUE
+                        val displayName = "عمارة $rawName"
+                        val addressLabel = buildString {
+                            append("مدينة المستقبل · ")
+                            append(sector.titleAr)
+                            if (category == "Old U Ext") append(" (الامتداد)")
+                            if (addressCol.isNotEmpty()) append(" · $addressCol")
+                            if (isDuplicate) append(" · نقطة #$id")
                         }
-                        val displayName = "عمارة $rawName$suffix"
-                        val sectorLabel = when (category) {
-                            "Old T" -> "مدينة المستقبل · قطاع Old T"
-                            "Old U" -> "مدينة المستقبل · قطاع Old U"
-                            "Old U Ext" -> "مدينة المستقبل · امتداد Old U"
-                            "S" -> "مدينة المستقبل · قطاع S"
-                            else -> "مدينة المستقبل · عمارات مرقمة"
-                        }
-                        parsed.add(
-                            CityPlace(
-                                id = "bldg_$id",
-                                name = displayName,
-                                subtitle = sectorLabel,
-                                lat = lat,
-                                lng = lng
-                            )
+                        val place = CityPlace(
+                            id = "bldg_$id",
+                            name = displayName,
+                            subtitle = addressLabel,
+                            lat = lat,
+                            lng = lng
                         )
+                        indexed.add(IndexedBuilding(place, sector, sortNum, rawName))
                     }
                 }
             }
-            loadedBuildings = parsed
+            val grouped = indexed
+                .groupBy { it.sector }
+                .mapValues { (_, items) ->
+                    items.sortedWith(
+                        compareBy<IndexedBuilding>({ it.sortNum }, { it.rawName }, { it.place.id })
+                    ).map { it.place }
+                }
+            loadedBySector = grouped
+            loadedBuildings = indexed.map { it.place }
         } catch (_: Exception) {
             // Keep curated hubs if asset read fails unexpectedly
         }
+    }
+
+    /** Returns ordered sector cards with their sorted buildings for 2-step sector -> building picking. */
+    fun sectorGroups(): List<SectorGroup> {
+        val groups = ArrayList<SectorGroup>(BuildingSector.entries.size)
+        BuildingSector.entries.forEach { sector ->
+            val places = if (sector == BuildingSector.HUBS) {
+                SERVICE_AREA_LANDMARKS
+            } else {
+                loadedBySector[sector].orEmpty()
+            }
+            if (places.isNotEmpty()) {
+                groups.add(SectorGroup(sector, places))
+            }
+        }
+        return groups
     }
 
     /** Returns count of loaded El-Mostakbal City buildings. */
@@ -145,9 +224,12 @@ object ServiceArea {
         val normalized = raw
             .replace("عمارة", "")
             .replace("عماره", "")
+            .replace("بلوك", "")
+            .replace("قطاع", "")
             .replace("مبنى", "")
             .replace("مبني", "")
             .replace("building", "")
+            .replace("block", "")
             .replace("bldg", "")
             .trim()
             .ifEmpty { raw }
@@ -173,9 +255,9 @@ object ServiceArea {
             score to place
         }.sortedWith(compareBy({ it.first }, { it.second.name.length }, { it.second.name }))
             .map { it.second }
-            .take(30)
+            .take(50)
 
-        return (landmarkMatches + scoredBuildings).take(35)
+        return (landmarkMatches + scoredBuildings).take(55)
     }
 
     fun zoneNameFor(lat: Double, lng: Double, isArabic: Boolean): String {

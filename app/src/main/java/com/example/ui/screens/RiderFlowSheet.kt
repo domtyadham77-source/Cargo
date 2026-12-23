@@ -10,29 +10,38 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Domain
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOn
@@ -62,6 +71,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +103,7 @@ import com.example.data.RideStatus
 import com.example.data.VehicleType
 import com.example.geo.CityPlace
 import com.example.geo.GeoHash
+import com.example.geo.ServiceArea
 import com.example.ui.RideDraft
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CancelReasonDialog
@@ -103,6 +115,7 @@ import com.example.ui.components.RatingInline
 import com.example.ui.components.RouteSummaryBlock
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VehiclePhotoThumb
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.CoalBorder
@@ -117,6 +130,7 @@ import com.example.ui.theme.SignalAmberContainer
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
+import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1859,41 +1873,163 @@ fun PlacePickerDialog(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    var query by remember { mutableStateOf("") }
+    val isAr = LocalAppLanguage.current == AppLanguage.AR
+    val context = LocalContext.current
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CoalSurface,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
+    var query by remember { mutableStateOf("") }
+    var selectedSector by remember { mutableStateOf<ServiceArea.BuildingSector?>(null) }
+    var sectorGroups by remember { mutableStateOf(ServiceArea.sectorGroups()) }
+
+    LaunchedEffect(Unit) {
+        ServiceArea.loadBuildings(context)
+        sectorGroups = ServiceArea.sectorGroups()
+    }
+
+    val activeSector = selectedSector
+    val activeSectorPlaces = remember(activeSector, sectorGroups, query) {
+        if (activeSector == null) {
+            emptyList()
+        } else {
+            val allInSector = sectorGroups.firstOrNull { it.sector == activeSector }?.places.orEmpty()
+            val raw = query.trim().lowercase(Locale.ROOT)
+            if (raw.isEmpty()) {
+                allInSector
+            } else {
+                val normalized = raw
+                    .replace("عمارة", "")
+                    .replace("عماره", "")
+                    .replace("بلوك", "")
+                    .replace("قطاع", "")
+                    .replace("building", "")
+                    .replace("block", "")
+                    .trim()
+                    .ifEmpty { raw }
+                allInSector.filter { place ->
+                    place.name.lowercase(Locale.ROOT).contains(normalized) ||
+                        place.name.lowercase(Locale.ROOT).contains(raw) ||
+                        place.subtitle.lowercase(Locale.ROOT).contains(raw)
                 }
             }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (selectedSector != null) {
+                selectedSector = null
+                query = ""
+                onSearch("")
+            } else {
+                onDismiss()
+            }
         },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = CoalSurface,
+            border = BorderStroke(1.dp, CoalBorder),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 560.dp)
+                .heightIn(min = 460.dp, max = 660.dp)
+        ) {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Header with step context + Close button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val stepSubtitle = when {
+                            activeSector != null -> if (isAr) {
+                                "٢ / ٢ · ${activeSector.titleAr} (${activeSectorPlaces.size} عمارة)"
+                            } else {
+                                "2 / 2 · ${activeSector.titleEn} (${activeSectorPlaces.size})"
+                            }
+                            query.trim().isNotEmpty() -> if (isAr) {
+                                "نتائج البحث (${searchResults.size})"
+                            } else {
+                                "Search results (${searchResults.size})"
+                            }
+                            else -> if (isAr) {
+                                "١ / ٢ · اختار القطاع الأول (${ServiceArea.buildingCount()} عمارة)"
+                            } else {
+                                "1 / 2 · Choose sector first (${ServiceArea.buildingCount()} buildings)"
+                            }
+                        }
+                        Text(
+                            text = stepSubtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmberOrangeGlow,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_place_picker_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = if (isAr) "إغلاق" else "Close",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Search bar (filters inside chosen sector or searches all 692 buildings + map)
                 OutlinedTextField(
                     value = query,
                     onValueChange = {
                         query = it
-                        onSearch(it)
+                        if (selectedSector == null) {
+                            onSearch(it)
+                        }
                     },
-                    placeholder = { Text(strings.searchAddressHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = {
+                        val hintText = if (activeSector != null) {
+                            if (isAr) "ابحث جوا ${activeSector.titleAr} (مثلاً رقم العمارة)..." else "Filter inside ${activeSector.titleEn}..."
+                        } else {
+                            strings.searchAddressHint
+                        }
+                        Text(hintText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null, tint = EmberOrangeGlow)
                     },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    query = ""
+                                    if (selectedSector == null) onSearch("")
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = if (isAr) "مسح البحث" else "Clear search",
+                                    tint = TextSecondary
+                                )
+                            }
+                        }
+                    },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = EmberOrange,
                         unfocusedBorderColor = CoalBorder
@@ -1952,71 +2088,374 @@ fun PlacePickerDialog(
                     }
                 }
 
-                if (isSearching) {
+                // Back bar when inside a sector
+                if (activeSector != null) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = EmberOrangeGlow)
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.searchingPlaces, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-
-                val listToShow = if (query.trim().isNotEmpty() && searchResults.isNotEmpty()) searchResults else GeoHash.CITY_LANDMARKS
-                val sectionLabel = if (query.trim().isNotEmpty() && searchResults.isNotEmpty()) strings.searchResults else strings.quickLandmarks
-                Text(
-                    text = sectionLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-
-                listToShow.forEach { place ->
-                    val isSelected = place.id == selectedId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) EmberOrangeContainer else CoalCard,
-                        border = BorderStroke(1.dp, if (isSelected) EmberOrange else CoalBorder),
-                        onClick = { onSelect(place) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CoalCard,
+                            border = BorderStroke(1.dp, CoalBorder),
+                            onClick = {
+                                selectedSector = null
+                                query = ""
+                                onSearch("")
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("back_to_sectors_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocationOn,
-                                contentDescription = place.name,
-                                tint = if (isSelected) EmberOrangeGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = if (isAr) "رجوع للقطاعات" else "Back to sectors",
+                                    tint = EmberOrangeGlow,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
-                                    text = place.name,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = if (isAr) "كل القطاعات" else "All Sectors",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmberOrangeContainer,
+                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isAr) activeSector.titleAr else activeSector.titleEn,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = EmberOrangeGlow,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = place.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = activeSector.badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmberOrangeGlow,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
                     }
                 }
+
+                // Content Grid
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    when {
+                        // Step 2: Building cards inside the chosen sector
+                        activeSector != null -> {
+                            if (activeSectorPlaces.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = if (isAr) "مفيش عماير بالرقم ده جوا ${activeSector.titleAr}" else "No matching buildings inside ${activeSector.titleEn}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    TextButton(
+                                        onClick = {
+                                            val currentQuery = query
+                                            selectedSector = null
+                                            onSearch(currentQuery)
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isAr) "ابحث في كل القطاعات" else "Search all sectors",
+                                            color = EmberOrangeGlow
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(activeSectorPlaces, key = { it.id }) { place ->
+                                        BuildingPlaceCard(
+                                            place = place,
+                                            isSelected = place.id == selectedId,
+                                            isAr = isAr,
+                                            onClick = { onSelect(place) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Global Search Results when typing in Step 1
+                        query.trim().isNotEmpty() -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (isSearching) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = EmberOrangeGlow)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(strings.searchingPlaces, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                if (searchResults.isEmpty() && !isSearching) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(20.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (isAr) "مفيش نتائج مطابقة، جرب رقم العمارة أو اختار القطاع من الأول" else "No matching places found.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                } else {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(2),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        contentPadding = PaddingValues(vertical = 4.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        items(searchResults, key = { it.id }) { place ->
+                                            BuildingPlaceCard(
+                                                place = place,
+                                                isSelected = place.id == selectedId,
+                                                isAr = isAr,
+                                                onClick = { onSelect(place) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Step 1: Organized Sector Cards (بلوك 900، 800، 700، T، U، S ...)
+                        else -> {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(sectorGroups, key = { it.sector.id }) { group ->
+                                    SectorPickerCard(
+                                        group = group,
+                                        isAr = isAr,
+                                        onClick = {
+                                            selectedSector = group.sector
+                                            query = ""
+                                            onSearch("")
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
-        },
-        confirmButton = {}
-    )
+        }
+    }
 }
+
+@Composable
+private fun SectorPickerCard(
+    group: ServiceArea.SectorGroup,
+    isAr: Boolean,
+    onClick: () -> Unit
+) {
+    val sector = group.sector
+    val isFeaturedSector = sector in setOf(
+        ServiceArea.BuildingSector.BLOCK_900,
+        ServiceArea.BuildingSector.BLOCK_800,
+        ServiceArea.BuildingSector.BLOCK_700,
+        ServiceArea.BuildingSector.BLOCK_T,
+        ServiceArea.BuildingSector.BLOCK_U,
+        ServiceArea.BuildingSector.BLOCK_S
+    )
+    val countLabel = if (sector == ServiceArea.BuildingSector.HUBS) {
+        if (isAr) "${group.places.size} منطقة" else "${group.places.size} hubs"
+    } else {
+        if (isAr) "${group.places.size} عمارة" else "${group.places.size} bldgs"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = CoalCard,
+        border = BorderStroke(
+            width = if (isFeaturedSector) 1.2.dp else 1.dp,
+            color = if (isFeaturedSector) EmberOrange.copy(alpha = 0.45f) else CoalBorder
+        ),
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 104.dp)
+            .testTag("sector_card_${sector.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isFeaturedSector) EmberOrangeContainer else CoalElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isFeaturedSector) EmberOrange.copy(alpha = 0.55f) else CoalBorder
+                    )
+                ) {
+                    Text(
+                        text = sector.badgeText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isFeaturedSector) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = countLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (isAr) sector.titleAr else sector.titleEn,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isAr) sector.subtitleAr else sector.subtitleEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuildingPlaceCard(
+    place: CityPlace,
+    isSelected: Boolean,
+    isAr: Boolean,
+    onClick: () -> Unit
+) {
+    val isBuilding = place.id.startsWith("bldg_")
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) EmberOrangeContainer else CoalCard,
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) EmberOrange else CoalBorder
+        ),
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 92.dp)
+            .testTag("building_card_${place.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isSelected) EmberOrange.copy(alpha = 0.2f) else CoalElevated
+                ) {
+                    Icon(
+                        imageVector = if (isBuilding) Icons.Rounded.Apartment else Icons.Rounded.Domain,
+                        contentDescription = place.name,
+                        tint = if (isSelected) EmberOrangeGlow else EmberOrange,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(16.dp)
+                    )
+                }
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = if (isAr) "محدد" else "Selected",
+                        tint = EmberOrangeGlow,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Text(
+                text = place.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = place.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
