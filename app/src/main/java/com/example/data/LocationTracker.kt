@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.geo.CityPlace
 import com.example.geo.GeoHash
@@ -58,6 +59,24 @@ class RolePreferences(private val context: Context) {
     private val homePlaceKey = stringPreferencesKey("saved_home_place")
     private val workPlaceKey = stringPreferencesKey("saved_work_place")
     private val lastRideKey = stringPreferencesKey("last_ride_snapshot")
+
+    private fun seenAdminNotifsKey(uid: String) =
+        stringSetPreferencesKey("seen_admin_notifs_${uid.ifBlank { "anon" }}")
+
+    fun seenAdminNotificationIdsFlow(uid: String): Flow<Set<String>> =
+        context.emberDataStore.data.map { prefs ->
+            prefs[seenAdminNotifsKey(uid)].orEmpty()
+        }
+
+    suspend fun markAdminNotificationsSeen(uid: String, ids: Collection<String>) {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        context.emberDataStore.edit { prefs ->
+            val key = seenAdminNotifsKey(uid)
+            val updated = (prefs[key].orEmpty() + cleanIds).toList().takeLast(200).toSet()
+            prefs[key] = updated
+        }
+    }
 
     val roleFlow: Flow<UserRole> = context.emberDataStore.data.map { prefs ->
         UserRole.fromRaw(prefs[roleKey])

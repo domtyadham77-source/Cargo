@@ -978,3 +978,100 @@ test("Password reset requests enforce user isolation and Admin-only fulfillment"
   );
 });
 
+test("Seen direct notifications auto-delete safely, broadcasts stay protected, and old trips can be hidden from history", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const driverDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  // Seed direct & broadcast admin notifications
+  await assertSucceeds(
+    adminDb.collection("admin_notifications").doc("n_direct_bob").set({
+      targetUserId: DRIVER_UID,
+      targetName: "Bob",
+      title: "Direct Notice",
+      body: "Account approved!",
+      createdAt: pastDate(50),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admin_notifications").doc("n_broadcast").set({
+      targetUserId: "ALL",
+      targetName: "Everyone",
+      title: "City Promo",
+      body: "Weekend rates live!",
+      createdAt: pastDate(40),
+    })
+  );
+
+  // Stranger cannot delete Bob's direct notification; recipient CANNOT delete ALL broadcast; Bob CAN delete his direct notification once seen
+  await assertFails(strangerDb.collection("admin_notifications").doc("n_direct_bob").delete());
+  await assertFails(driverDb.collection("admin_notifications").doc("n_broadcast").delete());
+  await assertSucceeds(driverDb.collection("admin_notifications").doc("n_direct_bob").delete());
+
+  // User saves seenNotificationIds onto own profile for broadcasts
+  await assertSucceeds(
+    riderDb.collection("users").doc(RIDER_UID).set({
+      userId: RIDER_UID,
+      displayName: "Alice",
+      preferredRole: "RIDER",
+      ratingAvg: 5.0,
+      ratingCount: 0,
+      totalTrips: 0,
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    riderDb.collection("users").doc(RIDER_UID).update({
+      seenNotificationIds: ["n_broadcast"],
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Admin can still delete broadcasts
+  await assertSucceeds(adminDb.collection("admin_notifications").doc("n_broadcast").delete());
+
+  // Completed ride can be hidden from history by rider and driver independently, OPEN ride cannot
+  await assertSucceeds(riderDb.collection("rides").doc("ride_open_no_hide").set(baseRidePayload()));
+  await assertFails(
+    riderDb.collection("rides").doc("ride_open_no_hide").update({
+      hiddenByRider: true,
+      updatedAt: pastDate(5),
+    })
+  );
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("rides").doc("ride_done_hide").set({
+      ...baseRidePayload(),
+      status: "COMPLETED",
+      driverId: DRIVER_UID,
+      driverName: "Bob",
+      agreedFare: 40.0,
+    });
+  });
+
+  await assertFails(
+    strangerDb.collection("rides").doc("ride_done_hide").update({
+      hiddenByRider: true,
+      updatedAt: pastDate(5),
+    })
+  );
+  await assertSucceeds(
+    riderDb.collection("rides").doc("ride_done_hide").update({
+      hiddenByRider: true,
+      updatedAt: pastDate(5),
+    })
+  );
+  await assertSucceeds(
+    driverDb.collection("rides").doc("ride_done_hide").update({
+      hiddenByDriver: true,
+      updatedAt: pastDate(5),
+    })
+  );
+});
+
+

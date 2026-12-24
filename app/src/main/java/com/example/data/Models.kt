@@ -118,6 +118,7 @@ data class UserProfile(
     val banReason: String = "",
     val accountDisabled: Boolean = false,
     val subscriptionActiveUntilMillis: Long = 0L,
+    val seenNotificationIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -212,6 +213,8 @@ data class Ride(
     val cancelledById: String = "",
     val lastMessagePreview: String = "",
     val lastMessageSenderId: String = "",
+    val hiddenByRider: Boolean = false,
+    val hiddenByDriver: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

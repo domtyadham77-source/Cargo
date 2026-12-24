@@ -62,6 +62,8 @@ import com.example.data.CaptainDocsStore
 import com.example.data.PaymentMethod
 import com.example.data.UserRole
 import com.example.data.VehicleType
+import com.example.ui.theme.AzureBlueContainer
+import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -409,8 +411,8 @@ fun PaymentMethodBadge(
     val label = if (isAr) paymentMethod.labelAr else paymentMethod.labelEn
     val (bg, fg) = when (paymentMethod) {
         PaymentMethod.CASH -> SignalGreenContainer to SignalGreen
-        PaymentMethod.INSTAPAY -> EmberOrangeContainer to EmberOrangeGlow
-        PaymentMethod.VODAFONE_CASH -> SignalAmberContainer to SignalAmber
+        PaymentMethod.INSTAPAY -> AzureBlueContainer to AzureBlueGlow
+        PaymentMethod.VODAFONE_CASH -> EmberOrangeContainer to EmberOrangeGlow
     }
     Surface(
         shape = RoundedCornerShape(10.dp),

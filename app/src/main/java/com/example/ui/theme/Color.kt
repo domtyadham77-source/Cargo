@@ -18,6 +18,12 @@ val EmberOrangePressed = Color(0xFFE04812)
 val EmberOrangeGlow = Color(0xFFFF7A4A)
 val EmberOrangeContainer = Color(0xFF381A10)
 
+// Azure Blue accent family harmonised with Graphite & Ignition Orange
+val AzureBlue = Color(0xFF007FFF)
+val AzureBluePressed = Color(0xFF0066CC)
+val AzureBlueGlow = Color(0xFF4BA8FF)
+val AzureBlueContainer = Color(0xFF0E2439)
+
 val TextPrimary = Bone
 val TextSecondary = Color(0xFFB3AEA5)
 val TextTertiary = Color(0xFF7D7972)

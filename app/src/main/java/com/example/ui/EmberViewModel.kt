@@ -49,14 +49,18 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.Calendar
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 enum class AppTab { MAP, TRIPS, ACCOUNT, ADMIN }
 
@@ -66,26 +70,132 @@ data class RideDraft(
     val vehicleType: VehicleType = VehicleType.CAR,
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
     val riderOfferFare: Double = 55.0,
+    val autoAccept: Boolean = false,
     val note: String = "",
     val pricing: PricingConfig = PricingConfig(),
     val routeDistanceKm: Double? = null,
     val routeEtaMinutes: Int? = null,
+    val routeMotoEtaMinutes: Int? = null,
     val isStreetRoute: Boolean = false
 ) {
     val distanceKm: Double
-        get() = routeDistanceKm ?: GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
+        get() = routeDistanceKm ?: GeoHash.estimateRoadKm(
+            GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
+        )
     val etaMinutes: Int
-        get() = routeEtaMinutes ?: GeoHash.estimateMinutes(distanceKm)
+        get() = routeEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.CAR)
+    val motoEtaMinutes: Int
+        get() = routeMotoEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.MOTORCYCLE)
+    val activeVehicleEtaMinutes: Int
+        get() = if (vehicleType == VehicleType.MOTORCYCLE) motoEtaMinutes else etaMinutes
     val carSuggestedFare: Double
         get() = GeoHash.calculateSuggestedFare(distanceKm, etaMinutes, pricing, VehicleType.CAR)
     val motoSuggestedFare: Double
-        get() = GeoHash.calculateSuggestedFare(distanceKm, etaMinutes, pricing, VehicleType.MOTORCYCLE)
+        get() = GeoHash.calculateSuggestedFare(distanceKm, motoEtaMinutes, pricing, VehicleType.MOTORCYCLE)
     val suggestedFare: Double
         get() = if (vehicleType == VehicleType.MOTORCYCLE) motoSuggestedFare else carSuggestedFare
     val minFare: Double
         get() = pricing.minFareFor(vehicleType)
     val maxFare: Double
         get() = pricing.maxFareFor(vehicleType)
+}
+
+data class CaptainEarningsStats(
+    val todayTrips: Int = 0,
+    val todayEarnings: Double = 0.0,
+    val todayCash: Double = 0.0,
+    val todayWallet: Double = 0.0,
+    val todayInstaPay: Double = 0.0,
+    val todayVodafoneCash: Double = 0.0,
+    val todayCashPct: Int = 0,
+    val todayWalletPct: Int = 0,
+    val totalTrips: Int = 0,
+    val totalEarnings: Double = 0.0,
+    val totalCash: Double = 0.0,
+    val totalWallet: Double = 0.0,
+    val totalCashPct: Int = 0,
+    val totalWalletPct: Int = 0
+)
+
+object CaptainEarningsCalculator {
+    fun midnightStartMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun nextMidnightMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+    }
+
+    fun compute(rides: List<Ride>, nowMillis: Long = System.currentTimeMillis()): CaptainEarningsStats {
+        val todayStart = midnightStartMillis(nowMillis)
+        val completed = rides.filter { it.statusEnum == RideStatus.COMPLETED }
+
+        var todayTrips = 0
+        var todayCash = 0.0
+        var todayInsta = 0.0
+        var todayVoda = 0.0
+
+        var totalCash = 0.0
+        var totalWallet = 0.0
+
+        completed.forEach { ride ->
+            val fare = ride.displayFare.coerceAtLeast(0.0)
+            val method = ride.paymentMethodEnum
+            if (method == PaymentMethod.CASH) {
+                totalCash += fare
+            } else {
+                totalWallet += fare
+            }
+            val rideTime = (ride.updatedAt ?: ride.createdAt)?.toDate()?.time ?: 0L
+            if (rideTime >= todayStart) {
+                todayTrips++
+                when (method) {
+                    PaymentMethod.CASH -> todayCash += fare
+                    PaymentMethod.INSTAPAY -> todayInsta += fare
+                    PaymentMethod.VODAFONE_CASH -> todayVoda += fare
+                }
+            }
+        }
+
+        val todayWallet = todayInsta + todayVoda
+        val todayTotal = todayCash + todayWallet
+        val todayCashPct = if (todayTotal > 0.0) ((todayCash / todayTotal) * 100.0).roundToInt().coerceIn(0, 100) else 0
+        val todayWalletPct = if (todayTotal > 0.0) (100 - todayCashPct).coerceIn(0, 100) else 0
+
+        val totalEarnings = totalCash + totalWallet
+        val totalCashPct = if (totalEarnings > 0.0) ((totalCash / totalEarnings) * 100.0).roundToInt().coerceIn(0, 100) else 0
+        val totalWalletPct = if (totalEarnings > 0.0) (100 - totalCashPct).coerceIn(0, 100) else 0
+
+        return CaptainEarningsStats(
+            todayTrips = todayTrips,
+            todayEarnings = todayTotal,
+            todayCash = todayCash,
+            todayWallet = todayWallet,
+            todayInstaPay = todayInsta,
+            todayVodafoneCash = todayVoda,
+            todayCashPct = todayCashPct,
+            todayWalletPct = todayWalletPct,
+            totalTrips = completed.size,
+            totalEarnings = totalEarnings,
+            totalCash = totalCash,
+            totalWallet = totalWallet,
+            totalCashPct = totalCashPct,
+            totalWalletPct = totalWalletPct
+        )
+    }
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -208,10 +318,48 @@ class EmberViewModel(
             MutableStateFlow(emptyList())
         }
 
+    private val _adminNotifsLoaded = MutableStateFlow(false)
+    val adminNotifsLoaded: StateFlow<Boolean> = _adminNotifsLoaded.asStateFlow()
+
     val myAdminNotifications: StateFlow<List<AdminNotification>> =
         repository.observeMyAdminNotifications(currentUserId)
+            .onEach { _adminNotifsLoaded.value = true }
             .catch { emit(emptyList()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val seenAdminNotifIds: StateFlow<Set<String>?> =
+        rolePreferences.seenAdminNotificationIdsFlow(currentUserId)
+            .map<Set<String>, Set<String>?> { it }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    fun markAdminNotificationsSeen(notifications: List<AdminNotification>) {
+        val ids = notifications.map { it.id.trim() }.filter { it.isNotBlank() }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            rolePreferences.markAdminNotificationsSeen(currentUserId, ids)
+            val directIds = notifications
+                .filter { it.targetUserId == currentUserId && it.id.isNotBlank() }
+                .map { it.id }
+            val broadcastIds = notifications
+                .filter { it.targetUserId == "ALL" && it.id.isNotBlank() }
+                .map { it.id }
+            if (broadcastIds.isNotEmpty()) {
+                repository.markBroadcastNotificationsSeen(broadcastIds)
+            }
+            directIds.forEach { id ->
+                repository.deleteAdminNotification(id)
+            }
+        }
+    }
+
+    val adminSentNotifications: StateFlow<List<AdminNotification>> =
+        if (isAdmin) {
+            repository.observeAllAdminNotificationsForAdmin()
+                .catch { emit(emptyList()) }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        } else {
+            MutableStateFlow(emptyList())
+        }
 
     val adminRides: StateFlow<List<Ride>> =
         if (isAdmin) {
@@ -252,6 +400,9 @@ class EmberViewModel(
     private var lastGpsPublishMs = 0L
     private var lastGpsPublishLoc: LatLng? = null
     private var userManuallySwitchedRole = false
+    private var autoAcceptRideId: String? = null
+    private var lastMainRouteKey = ""
+    private var lastMetricsRouteKey = ""
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile(currentUserId)
         .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
@@ -261,6 +412,10 @@ class EmberViewModel(
             emit(UiState.Error(friendlyFirestoreMessage(fsError ?: error, "Unable to load profile.")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val isProfileLoading: StateFlow<Boolean> = profileState
+        .map { it is UiState.Loading }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
     val riderRidesState: StateFlow<UiState<List<Ride>>> = repository.observeRiderRides(currentUserId)
         .map<List<Ride>, UiState<List<Ride>>> { UiState.Success(it) }
@@ -279,6 +434,16 @@ class EmberViewModel(
             emit(UiState.Error(friendlyFirestoreMessage(fsError ?: error, "Unable to load driver trips.")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    private val _midnightDayEpoch = MutableStateFlow(CaptainEarningsCalculator.midnightStartMillis())
+
+    val captainDashboardStats: StateFlow<CaptainEarningsStats> = combine(
+        driverRidesState,
+        _midnightDayEpoch
+    ) { state, dayEpoch ->
+        val rides = (state as? UiState.Success)?.data.orEmpty()
+        CaptainEarningsCalculator.compute(rides, maxOf(System.currentTimeMillis(), dayEpoch))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), CaptainEarningsStats())
 
     val activeRiderRide: StateFlow<Ride?> = combine(
         riderRidesState,
@@ -332,8 +497,9 @@ class EmberViewModel(
             val (loc, captainVehicleType) = spec
             repository.observeOpenRidesInGeohashWindow(loc)
                 .map { rides ->
-                    // Strict vehicle-type dispatch: Car -> Car captains, Motorcycle -> Motorcycle captains
+                    // Strict vehicle-type dispatch + sort nearest pickups first inside the 7-hex cluster
                     rides.filter { it.vehicleTypeEnum == captainVehicleType }
+                        .sortedBy { GeoHash.haversineKm(loc, LatLng(it.pickupLat, it.pickupLng)) }
                 }
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
@@ -343,54 +509,110 @@ class EmberViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val nearbyDrivers: StateFlow<List<ActiveDriver>> = combine(
+    private val allHexNearbyDrivers: StateFlow<Pair<LatLng, List<ActiveDriver>>> = combine(
         role,
-        currentLocation,
         draft,
         activeRiderRide
-    ) { currentRole, loc, d, activeRide ->
+    ) { currentRole, d, activeRide ->
         if (currentRole == UserRole.RIDER) {
-            val targetVehicle = activeRide?.vehicleTypeEnum ?: d.vehicleType
-            loc to targetVehicle
+            if (activeRide != null) {
+                LatLng(activeRide.pickupLat, activeRide.pickupLng)
+            } else {
+                LatLng(d.pickup.lat, d.pickup.lng)
+            }
         } else null
-    }.flatMapLatest { spec ->
-        if (spec == null) flowOf(emptyList())
+    }.flatMapLatest { pickupCenter ->
+        if (pickupCenter == null) flowOf(pickupCenterFallback() to emptyList())
         else {
-            val (loc, targetVehicle) = spec
-            repository.observeNearbyDrivers(loc)
-                .map { drivers -> drivers.filter { it.vehicleTypeEnum == targetVehicle } }
+            repository.observeNearbyDrivers(pickupCenter)
+                .map { drivers ->
+                    val sorted = drivers.sortedBy {
+                        GeoHash.haversineKm(pickupCenter, LatLng(it.lat, it.lng))
+                    }
+                    pickupCenter to sorted
+                }
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
                     if (fsError == null && error is CancellationException) throw error
-                    emit(emptyList())
+                    emit(pickupCenter to emptyList())
                 }
         }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        pickupCenterFallback() to emptyList()
+    )
+
+    private fun pickupCenterFallback(): LatLng =
+        LatLng(_draft.value.pickup.lat, _draft.value.pickup.lng)
+
+    val nearbyDrivers: StateFlow<List<ActiveDriver>> = combine(
+        allHexNearbyDrivers,
+        draft,
+        activeRiderRide
+    ) { (_, drivers), d, activeRide ->
+        val targetVehicle = activeRide?.vehicleTypeEnum ?: d.vehicleType
+        drivers.filter { it.vehicleTypeEnum == targetVehicle }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    /** Live pickup ETA in minutes for closest Car & Moto captains in the 7-hex pickup cluster. */
+    val nearestPickupEtaByVehicle: StateFlow<Pair<Int?, Int?>> = allHexNearbyDrivers
+        .map { (pickupCenter, drivers) ->
+            val nearestCar = drivers.firstOrNull { it.vehicleTypeEnum == VehicleType.CAR }
+            val nearestMoto = drivers.firstOrNull { it.vehicleTypeEnum == VehicleType.MOTORCYCLE }
+            val carEta = nearestCar?.let {
+                val roadKm = GeoHash.estimateRoadKm(GeoHash.haversineKm(pickupCenter, LatLng(it.lat, it.lng)))
+                GeoHash.estimateMinutes(roadKm, VehicleType.CAR)
+            }
+            val motoEta = nearestMoto?.let {
+                val roadKm = GeoHash.estimateRoadKm(GeoHash.haversineKm(pickupCenter, LatLng(it.lat, it.lng)))
+                GeoHash.estimateMinutes(roadKm, VehicleType.MOTORCYCLE)
+            }
+            carEta to motoEta
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null to null)
 
     val activeOffers: StateFlow<List<RideOffer>> = combine(
         role,
-        activeRiderRide,
-        openRadarRides
-    ) { currentRole, riderRide, radar ->
-        if (currentRole == UserRole.RIDER && riderRide?.statusEnum == RideStatus.OPEN) riderRide else null
-    }.flatMapLatest { openRide ->
-        if (openRide == null) flowOf(emptyList())
-        else repository.observeRideOffers(openRide.id, openRide.riderId).catch { error ->
-            val fsError = unwrapFirestoreError(error)
-            if (fsError == null && error is CancellationException) throw error
-            emit(emptyList())
-        }
-    }.combine(_offerSort) { offers, sortMode ->
-        val pending = offers.filter { it.statusEnum == OfferStatus.PENDING }
-        when (sortMode) {
-            OfferSortMode.PRICE -> pending.sortedBy { it.offerPrice }
-            OfferSortMode.ETA -> pending.sortedBy { it.etaMinutes }
-            OfferSortMode.BEST -> pending.sortedBy {
-                // Composite score weighting fare competitiveness, ETA, and rating
-                (it.offerPrice * 1.1) + (it.etaMinutes * 0.65) - (it.driverRating * 0.8)
+        activeRiderRide
+    ) { currentRole, riderRide ->
+        if (currentRole == UserRole.RIDER && riderRide?.statusEnum == RideStatus.OPEN) {
+            riderRide.id to riderRide.riderId
+        } else null
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { spec ->
+            if (spec == null) flowOf(emptyList())
+            else repository.observeRideOffers(spec.first, spec.second).catch { error ->
+                val fsError = unwrapFirestoreError(error)
+                if (fsError == null && error is CancellationException) throw error
+                emit(emptyList())
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        .combine(_offerSort) { offers, sortMode ->
+            val pending = offers.filter { it.statusEnum == OfferStatus.PENDING }
+            when (sortMode) {
+                OfferSortMode.PRICE -> pending.sortedBy { it.offerPrice }
+                OfferSortMode.ETA -> pending.sortedBy { it.etaMinutes }
+                OfferSortMode.BEST -> pending.sortedBy {
+                    // Composite score weighting fare competitiveness, ETA, and rating
+                    (it.offerPrice * 1.1) + (it.etaMinutes * 0.65) - (it.driverRating * 0.8)
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    /** Real-time status of this Captain's submitted offers on nearby open rides (PENDING / DECLINED). */
+    val myDriverOffers: StateFlow<Map<String, RideOffer>> = openRadarRides
+        .map { rides -> rides.map { it.id }.take(8) }
+        .distinctUntilChanged()
+        .flatMapLatest { rideIds ->
+            if (rideIds.isEmpty()) flowOf(emptyMap())
+            else repository.observeCaptainOffersForRides(rideIds).catch { error ->
+                val fsError = unwrapFirestoreError(error)
+                if (fsError == null && error is CancellationException) throw error
+                emit(emptyMap())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     val chatMessages: StateFlow<List<ChatMessage>> = activeRideForChat.flatMapLatest { ride ->
         if (ride == null) flowOf(emptyList())
@@ -415,12 +637,19 @@ class EmberViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
+    private val _optimisticallyHiddenHistoryKeys = MutableStateFlow<Set<String>>(emptySet())
+
     val combinedHistory: StateFlow<List<Pair<Ride, UserRole>>> = combine(
         riderRidesState,
-        driverRidesState
-    ) { riderState, driverState ->
-        val r = (riderState as? UiState.Success)?.data.orEmpty().map { it to UserRole.RIDER }
-        val d = (driverState as? UiState.Success)?.data.orEmpty().map { it to UserRole.DRIVER }
+        driverRidesState,
+        _optimisticallyHiddenHistoryKeys
+    ) { riderState, driverState, hiddenKeys ->
+        val r = (riderState as? UiState.Success)?.data.orEmpty()
+            .filter { !it.hiddenByRider && "${it.id}_${UserRole.RIDER.name}" !in hiddenKeys }
+            .map { it to UserRole.RIDER }
+        val d = (driverState as? UiState.Success)?.data.orEmpty()
+            .filter { !it.hiddenByDriver && "${it.id}_${UserRole.DRIVER.name}" !in hiddenKeys }
+            .map { it to UserRole.DRIVER }
         (r + d).distinctBy { "${it.first.id}_${it.second.name}" }
             .sortedByDescending { it.first.createdAt?.toDate()?.time ?: 0L }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -430,12 +659,30 @@ class EmberViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), GeoHash.encode(GeoHash.DEFAULT_CITY_CENTER.lat, GeoHash.DEFAULT_CITY_CENTER.lng, 6))
 
     init {
+        // Automatic midnight (12:00 AM) rollover for Captain's daily shift stats
+        viewModelScope.launch {
+            while (true) {
+                val now = System.currentTimeMillis()
+                _midnightDayEpoch.value = CaptainEarningsCalculator.midnightStartMillis(now)
+                val waitMs = (CaptainEarningsCalculator.nextMidnightMillis(now) - now + 500L)
+                    .coerceIn(1_000L, 24L * 3600L * 1000L + 5_000L)
+                delay(waitMs)
+            }
+        }
         viewModelScope.launch {
             val loadedDocs = captainDocsStore.loadSummary()
             _captainDocs.value = loadedDocs
             val pending = rolePreferences.pendingDraftFlow.firstOrNull()
             val savedRole = pending?.preferredRole ?: rolePreferences.roleFlow.firstOrNull() ?: UserRole.RIDER
             _role.value = savedRole
+            val hasPendingDraft = pending != null && (
+                pending.fullName.isNotBlank() ||
+                    pending.mobileNumber.isNotBlank() ||
+                    pending.walletNumber.isNotBlank() ||
+                    pending.vehicleMakeModel.isNotBlank() ||
+                    pending.vehiclePhotoData.isNotBlank() ||
+                    pending.docsUploadedCount > 0
+                )
             val resolvedName = pending?.fullName?.takeIf { it.isNotBlank() } ?: initialDisplayName
             val resolvedMobile = pending?.mobileNumber.orEmpty()
             val resolvedMake = pending?.vehicleMakeModel.orEmpty()
@@ -443,7 +690,7 @@ class EmberViewModel(
             val resolvedPlate = pending?.vehiclePlate.orEmpty()
             val resolvedWallet = pending?.walletNumber.orEmpty()
             val resolvedVehiclePhoto = pending?.vehiclePhotoData.orEmpty()
-            val resolvedDocsCount = maxOf(pending?.docsUploadedCount ?: 0, loadedDocs.count)
+            val resolvedDocsCount = if (hasPendingDraft) maxOf(pending?.docsUploadedCount ?: 0, loadedDocs.count) else 0
             val resolvedVehicleType = pending?.vehicleType ?: VehicleType.CAR
             repository.ensureUserProfile(
                 displayName = resolvedName,
@@ -453,20 +700,12 @@ class EmberViewModel(
                 vehicleMakeModel = resolvedMake,
                 vehicleColor = resolvedColor,
                 vehiclePlate = resolvedPlate,
-                docsUploadedCount = if (savedRole == UserRole.DRIVER || loadedDocs.count > 0) resolvedDocsCount else 0,
+                docsUploadedCount = if (hasPendingDraft && (savedRole == UserRole.DRIVER || resolvedDocsCount > 0)) resolvedDocsCount else 0,
                 vehicleType = resolvedVehicleType,
                 walletNumber = resolvedWallet,
                 vehiclePhotoData = resolvedVehiclePhoto
             )
-            if (pending != null && (
-                    pending.fullName.isNotBlank() ||
-                        pending.mobileNumber.isNotBlank() ||
-                        pending.walletNumber.isNotBlank() ||
-                        pending.vehicleMakeModel.isNotBlank() ||
-                        pending.vehiclePhotoData.isNotBlank() ||
-                        pending.docsUploadedCount > 0
-                    )
-            ) {
+            if (hasPendingDraft) {
                 rolePreferences.clearPendingProfile()
             }
             val loaded = profileState
@@ -550,25 +789,58 @@ class EmberViewModel(
                 }
             }
         }
+        // Auto-accept matching driver offer when Rider enabled "Auto-accept offer"
+        viewModelScope.launch {
+            combine(activeRiderRide, activeOffers) { ride, offers -> ride to offers }
+                .collect { (ride, offers) ->
+                    val targetRideId = autoAcceptRideId ?: return@collect
+                    if (ride == null || ride.id != targetRideId || ride.statusEnum != RideStatus.OPEN) {
+                        if (ride != null && ride.id == targetRideId && ride.statusEnum != RideStatus.OPEN) {
+                            autoAcceptRideId = null
+                        }
+                        return@collect
+                    }
+                    if (_isBusy.value) return@collect
+                    val now = System.currentTimeMillis()
+                    val match = offers.firstOrNull { offer ->
+                        offer.statusEnum == OfferStatus.PENDING &&
+                            (offer.expiresAtMillis <= 0L || offer.expiresAtMillis > now) &&
+                            offer.offerPrice <= ride.riderOfferFare + 0.01
+                    }
+                    if (match != null) {
+                        autoAcceptRideId = null
+                        acceptOffer(match)
+                    }
+                }
+        }
     }
 
-    private var lastMainRouteKey = ""
     private fun fetchMainRouteIfNeeded(from: LatLng, to: LatLng, updateDraftMetrics: Boolean) {
         val key = "%.4f,%.4f->%.4f,%.4f".format(from.lat, from.lng, to.lat, to.lng)
         if (key == lastMainRouteKey && _mainRoutePoints.value.size >= 2) return
+        val isNewPair = key != lastMetricsRouteKey
         lastMainRouteKey = key
         mainRouteJob?.cancel()
         mainRouteJob = viewModelScope.launch {
             val result = RoutingAndGeocoding.fetchDrivingRoute(from, to)
             _mainRoutePoints.value = result.points
-            if (updateDraftMetrics) {
+            if (!result.isStreetRoute) {
+                lastMainRouteKey = ""
+            }
+            if (updateDraftMetrics && (isNewPair || result.isStreetRoute)) {
                 val current = _draft.value
                 val next = current.copy(
                     routeDistanceKm = result.distanceKm,
                     routeEtaMinutes = result.etaMinutes,
+                    routeMotoEtaMinutes = result.motoEtaMinutes,
                     isStreetRoute = result.isStreetRoute
                 )
-                _draft.value = next.copy(riderOfferFare = next.suggestedFare)
+                _draft.value = if (isNewPair) {
+                    lastMetricsRouteKey = key
+                    next.copy(riderOfferFare = next.suggestedFare)
+                } else {
+                    next
+                }
             }
             _cameraFitTrigger.value++
         }
@@ -577,8 +849,9 @@ class EmberViewModel(
     private fun createInitialDraft(): RideDraft {
         val p = GeoHash.CITY_LANDMARKS[0]
         val d = GeoHash.CITY_LANDMARKS[1]
-        val dist = GeoHash.haversineKm(LatLng(p.lat, p.lng), LatLng(d.lat, d.lng))
-        val suggested = GeoHash.calculateSuggestedFare(dist, GeoHash.estimateMinutes(dist))
+        val dist = GeoHash.estimateRoadKm(GeoHash.haversineKm(LatLng(p.lat, p.lng), LatLng(d.lat, d.lng)))
+        val eta = GeoHash.estimateMinutes(dist, VehicleType.CAR)
+        val suggested = GeoHash.calculateSuggestedFare(dist, eta)
         return RideDraft(pickup = p, dropoff = d, riderOfferFare = suggested)
     }
 
@@ -932,6 +1205,10 @@ class EmberViewModel(
         _draft.value = _draft.value.copy(paymentMethod = paymentMethod)
     }
 
+    fun toggleAutoAcceptOffer(enabled: Boolean) {
+        _draft.value = _draft.value.copy(autoAccept = enabled)
+    }
+
     fun saveHomePlace(place: CityPlace) {
         if (!ServiceArea.contains(place.lat, place.lng)) {
             _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
@@ -1007,13 +1284,14 @@ class EmberViewModel(
                 riderOfferFare = d.riderOfferFare,
                 note = d.note,
                 routeDistanceKm = d.routeDistanceKm,
-                routeEtaMinutes = d.routeEtaMinutes,
+                routeEtaMinutes = d.activeVehicleEtaMinutes,
                 pricing = d.pricing,
                 vehicleType = d.vehicleType,
                 paymentMethod = d.paymentMethod
             )
             _isBusy.value = false
-            res.onSuccess {
+            res.onSuccess { rideId ->
+                autoAcceptRideId = if (d.autoAccept) rideId else null
                 _dismissedCompletedRideId.value = null
                 rolePreferences.saveLastRide(
                     LastRideSnapshot(
@@ -1023,7 +1301,10 @@ class EmberViewModel(
                         paymentMethod = d.paymentMethod
                     )
                 )
-                _events.tryEmit("Broadcast to nearby ${d.vehicleType.labelEn} captains!")
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") "تم إرسال طلبك لأقرب كباتن ${d.vehicleType.labelAr}!"
+                    else "Broadcast to nearby ${d.vehicleType.labelEn} captains!"
+                )
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not create ride request."))
             }
@@ -1037,8 +1318,18 @@ class EmberViewModel(
         val minF = cfg.minFareFor(ride.vehicleTypeEnum)
         val maxF = cfg.maxFareFor(ride.vehicleTypeEnum)
         val nextFare = (round((ride.riderOfferFare + delta))).coerceIn(minF, maxF)
-        if (nextFare <= ride.riderOfferFare + 0.01 && delta > 0) {
-            _events.tryEmit("Maximum fare limit reached (${cfg.currencyLabel} ${maxF.toInt()}).")
+        if (delta > 0 && nextFare <= ride.riderOfferFare + 0.01) {
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "وصلت للحد الأقصى للسعر (${maxF.toInt()} ${cfg.currencyLabel})."
+                else "Maximum fare limit reached (${cfg.currencyLabel} ${maxF.toInt()})."
+            )
+            return
+        }
+        if (delta < 0 && nextFare >= ride.riderOfferFare - 0.01) {
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "وصلت لأقل سعر مسموح (${minF.toInt()} ${cfg.currencyLabel})."
+                else "Minimum fare limit reached (${cfg.currencyLabel} ${minF.toInt()})."
+            )
             return
         }
         viewModelScope.launch {
@@ -1046,7 +1337,10 @@ class EmberViewModel(
             val res = repository.updateOpenRideFare(ride.id, nextFare)
             _isBusy.value = false
             res.onSuccess {
-                _events.tryEmit("Offer updated to ${cfg.currencyLabel} ${nextFare.toInt()}.")
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") "تم تحديث عرضك إلى ${nextFare.toInt()} ${cfg.currencyLabel}."
+                    else "Offer updated to ${cfg.currencyLabel} ${nextFare.toInt()}."
+                )
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not update fare."))
             }
@@ -1168,6 +1462,30 @@ class EmberViewModel(
 
     fun dismissDriverCompletedCard(rideId: String) {
         _dismissedDriverCompletedRideId.value = rideId
+    }
+
+    fun deleteTripFromHistory(ride: Ride, asRole: UserRole) {
+        if (ride.statusEnum != RideStatus.COMPLETED && ride.statusEnum != RideStatus.CANCELLED) {
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "تقدر تمسح الرحلات المكتملة أو الملغاة بس."
+                else "Only completed or cancelled trips can be removed."
+            )
+            return
+        }
+        val key = "${ride.id}_${asRole.name}"
+        _optimisticallyHiddenHistoryKeys.value = _optimisticallyHiddenHistoryKeys.value + key
+        viewModelScope.launch {
+            val res = repository.hideRideFromHistory(ride, asRole)
+            res.onSuccess {
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") "تم حذف الرحلة من السجل."
+                    else "Trip removed from history."
+                )
+            }.onFailure { err ->
+                _optimisticallyHiddenHistoryKeys.value = _optimisticallyHiddenHistoryKeys.value - key
+                _events.tryEmit(friendlyFirestoreMessage(err, "Could not remove trip from history."))
+            }
+        }
     }
 
     // --- Driver Mode Actions ---
@@ -1453,6 +1771,20 @@ class EmberViewModel(
             _isBusy.value = false
             res.onSuccess { _events.tryEmit("Notification sent!") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not send notification.")) }
+        }
+    }
+
+    fun deleteAdminNotification(notifId: String) {
+        if (!isAdmin || notifId.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteAdminNotification(notifId)
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit(if (lastLanguageCode == "ar") "تم حذف الإشعار." else "Notification deleted.")
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not delete notification."))
+            }
         }
     }
 

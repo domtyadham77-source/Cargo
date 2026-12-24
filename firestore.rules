@@ -87,6 +87,7 @@ service cloud.firestore {
              isValidOptionalString(data, 'banReason', 200) &&
              (!('accountDisabled' in data) || data.accountDisabled is bool) &&
              (!('subscriptionActiveUntilMillis' in data) || (data.subscriptionActiveUntilMillis is int && data.subscriptionActiveUntilMillis >= 0)) &&
+             (!('seenNotificationIds' in data) || (data.seenNotificationIds is list && data.seenNotificationIds.size() <= 200)) &&
              isValidTimestampPast(data.createdAt) &&
              isValidTimestampPast(data.updatedAt);
     }
@@ -163,6 +164,8 @@ service cloud.firestore {
              isValidOptionalString(data, 'cancelledById', 128) &&
              (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
              (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 120)) &&
+             (!('hiddenByRider' in data) || data.hiddenByRider is bool) &&
+             (!('hiddenByDriver' in data) || data.hiddenByDriver is bool) &&
              isValidTimestampPast(data.createdAt) &&
              isValidTimestampPast(data.updatedAt);
     }
@@ -181,7 +184,8 @@ service cloud.firestore {
              (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
              (before.status == 'ARRIVED' && after.riderIsComing == true && changed.hasOnly(['riderIsComing', 'updatedAt'])) ||
              (before.status == 'COMPLETED' && (!('riderRated' in before) || before.riderRated == false) && after.riderRated == true && changed.hasOnly(['riderRated', 'updatedAt'])) ||
-             (before.status == 'COMPLETED' && !('riderRatingGiven' in before) && 'riderRatingGiven' in after && changed.hasOnly(['riderRatingGiven', 'updatedAt']));
+             (before.status == 'COMPLETED' && !('riderRatingGiven' in before) && 'riderRatingGiven' in after && changed.hasOnly(['riderRatingGiven', 'updatedAt'])) ||
+             (before.status in ['COMPLETED', 'CANCELLED'] && after.hiddenByRider == true && changed.hasOnly(['hiddenByRider', 'updatedAt']));
     }
 
     function isValidDriverRideAction(after, before, changed, uid) {
@@ -191,7 +195,8 @@ service cloud.firestore {
                (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && isValidDriverStatusTransition(before.status, after.status) && changed.hasOnly(['status', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
                (before.status in ['MATCHED', 'ARRIVED'] && after.status == 'CANCELLED' && (!('cancelledById' in after) || after.cancelledById == uid) && changed.hasOnly(['status', 'cancelReason', 'cancelledByName', 'cancelledByRole', 'cancelledById', 'updatedAt'])) ||
                (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
-               (before.status == 'COMPLETED' && (!('driverRated' in before) || before.driverRated == false) && after.driverRated == true && changed.hasOnly(['driverRated', 'updatedAt']))
+               (before.status == 'COMPLETED' && (!('driverRated' in before) || before.driverRated == false) && after.driverRated == true && changed.hasOnly(['driverRated', 'updatedAt'])) ||
+               (before.status in ['COMPLETED', 'CANCELLED'] && after.hiddenByDriver == true && changed.hasOnly(['hiddenByDriver', 'updatedAt']))
              ));
     }
 
@@ -262,7 +267,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'preferredRole', 'ratingAvg', 'ratingCount', 'totalTrips', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'seenNotificationIds', 'createdAt', 'updatedAt']) &&
                        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW']) &&
                        (!('bannedUntilMillis' in incoming()) || incoming().bannedUntilMillis == 0) &&
                        (!('accountDisabled' in incoming()) || incoming().accountDisabled == false) &&
@@ -279,7 +284,7 @@ service cloud.firestore {
                          (request.auth.uid == userId &&
                           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW'] || incoming().verificationStatus == existing().verificationStatus) &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['cancellationCount']) || (incoming().cancellationCount >= 1 && (!('cancellationCount' in existing()) || incoming().cancellationCount == existing().cancellationCount + 1))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'updatedAt'])) ||
                          // Admin moderates verification, bans, soft-deletes, or manages subscriptions
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'updatedAt'])) ||
@@ -483,7 +488,8 @@ service cloud.firestore {
                        incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 300 &&
                        isValidTimestampPast(incoming().createdAt);
 
-      allow update, delete: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.targetUserId == request.auth.uid);
     }
 
     // --- 9. Admin-Issued 15-Character Short-Lived Single-Use Recovery Codes ---

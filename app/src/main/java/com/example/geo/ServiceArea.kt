@@ -44,19 +44,80 @@ object ServiceArea {
         LatLng(30.1800, 31.4020)  // W Obour Market / Salam border
     )
 
-    /** Curated landmarks inside the operating zone (El-Mostakbal buildings first). */
+    enum class LandmarkType {
+        HUB_TRANSIT,
+        EDUCATION,
+        MALL_MARKET,
+        HEALTH_CLUB
+    }
+
+    /** Verified real-world POIs strictly inside ServiceArea.POLYGON (El-Mostakbal, El Shorouk, Obour). */
     val SERVICE_AREA_LANDMARKS: List<CityPlace> = listOf(
-        CityPlace("mostakbal_center", "مدينة المستقبل (الهايكستب)", "El-Mostakbal Center · مركز الخدمة الرئيسي", 30.1656, 31.5511),
-        CityPlace("mostakbal_gate", "بوابة مدينة المستقبل", "طريق الإسماعيلية الصحراوي", 30.1725, 31.5445),
-        CityPlace("mostakbal_services", "منطقة الخدمات والسوق", "مدينة المستقبل", 30.1618, 31.5568),
-        CityPlace("shorouk_center", "مدينة الشروق", "El Shorouk Center · وسط الشروق", 30.1445, 31.6399),
-        CityPlace("shorouk_panoramic", "بانوراما مول الشروق", "مدخل الشروق · طريق الإسماعيلية", 30.1552, 31.6310),
-        CityPlace("shorouk_club", "نادي الشروق الرياضي", "مدينة الشروق", 30.1398, 31.6480),
-        CityPlace("obour_center", "مدينة العبور", "Obour Center · وسط العبور", 30.2283, 31.4750),
-        CityPlace("obour_golf", "جولف سيتي العبور", "مدخل العبور الرئيسي", 30.2050, 31.4770),
-        CityPlace("obour_market", "سوق العبور", "طريق الإسماعيلية · العبور", 30.1835, 31.4690),
-        CityPlace("obour_new", "العبور الجديدة", "شمال مدينة العبور", 30.2610, 31.5015)
+        // --- Hubs, LRT Stations, Gates & Compounds ---
+        CityPlace("mostakbal_center", "مدينة المستقبل (الهايكستب)", "El-Mostakbal Center · مركز الخدمة الرئيسي", 30.16560, 31.55110),
+        CityPlace("mostakbal_gate", "بوابة مدينة المستقبل", "طريق الإسماعيلية الصحراوي", 30.17250, 31.54450),
+        CityPlace("mostakbal_services", "منطقة الخدمات والسوق", "مدينة المستقبل", 30.16180, 31.55680),
+        CityPlace("lrt_future", "محطة القطار الكهربائي - المستقبل (LRT)", "محطة المستقبل · طريق الإسماعيلية", 30.17312, 31.55410),
+        CityPlace("lrt_obour", "محطة القطار الكهربائي - العبور (LRT)", "محطة العبور · طريق الإسماعيلية", 30.16293, 31.48161),
+        CityPlace("lrt_shorouk", "محطة القطار الكهربائي - الشروق (LRT)", "محطة الشروق · طريق الإسماعيلية", 30.17963, 31.60580),
+        CityPlace("lrt_new_heliopolis", "محطة هليوبوليس الجديدة (LRT)", "القطار الكهربائي · شرق الشروق", 30.18373, 31.65267),
+        CityPlace("shorouk_center", "مدينة الشروق", "El Shorouk Center · وسط الشروق", 30.14450, 31.63990),
+        CityPlace("dar_misr_shorouk", "كمبوند دار مصر الشروق", "مدينة الشروق", 30.16044, 31.63819),
+        CityPlace("paradise_shorouk", "كمبوند باراديس الشروق", "مدينة الشروق", 30.15610, 31.65696),
+        CityPlace("madinaty_gate_2", "بوابة مدينتي ٢", "مدخل مدينتي · حدود الشروق", 30.10883, 31.63307),
+        CityPlace("obour_center", "مدينة العبور", "Obour Center · وسط العبور", 30.22830, 31.47500),
+        CityPlace("high_city_obour", "كمبوند هاي سيتي العبور", "مدينة العبور", 30.22550, 31.46174),
+        CityPlace("amoun_obour", "الحي الترفيهي وميدان آمون", "مدينة العبور", 30.18627, 31.46860),
+        CityPlace("obour_shabab", "إسكان الشباب العبور", "طريق بلبيس · العبور", 30.27276, 31.48439),
+        CityPlace("obour_new", "العبور الجديدة", "شمال مدينة العبور", 30.26100, 31.50150),
+        CityPlace("nahda_city", "مدينة النهضة", "السلام · النهضة", 30.16069, 31.43364),
+
+        // --- Universities & Schools ---
+        CityPlace("edu_bue", "الجامعة البريطانية في مصر (BUE)", "طريق السويس / الشروق · الحي الجامعي", 30.11874, 31.61143),
+        CityPlace("edu_miu", "جامعة مصر الدولية (MIU)", "طريق مصر الإسماعيلية · العبور", 30.16943, 31.49299),
+        CityPlace("edu_aou", "الجامعة العربية المفتوحة (AOU)", "مدينة الشروق", 30.15500, 31.61247),
+        CityPlace("edu_shorouk_academy", "أكاديمية الشروق", "مدينة الشروق · طريق السويس", 30.11956, 31.60685),
+        CityPlace("edu_nis_shorouk", "مدارس NIS الدولية الشروق", "مدينة الشروق", 30.15922, 31.59357),
+        CityPlace("edu_falcon_shorouk", "مدرسة فالكون الشروق", "شارع جمال عبد الناصر · الشروق", 30.13576, 31.66375),
+        CityPlace("edu_stem_obour", "مدرسة STEM القليوبية العبور", "مدينة العبور", 30.22648, 31.44861),
+        CityPlace("edu_japanese_obour", "المدرسة اليابانية بالعبور", "مدينة العبور", 30.19368, 31.48053),
+        CityPlace("edu_oxford_obour", "أكسفورد مودرن سكول العبور", "مدينة العبور", 30.20962, 31.44813),
+
+        // --- Malls, Hypermarkets & Markets ---
+        CityPlace("mall_carrefour_obour", "كارفور العبور (جولف سيتي)", "طريق مصر الإسماعيلية · العبور", 30.17446, 31.47597),
+        CityPlace("obour_golf", "جولف سيتي مول العبور", "طريق مصر الإسماعيلية · العبور", 30.17428, 31.47614),
+        CityPlace("mall_carrefour_shorouk", "كارفور الشروق (طريق الشهداء)", "مدخل الشروق · طريق الشهداء", 30.17449, 31.59360),
+        CityPlace("shorouk_panoramic", "بانوراما مول الشروق", "مدخل الشروق · طريق الإسماعيلية", 30.13260, 31.61220),
+        CityPlace("mall_terrace", "تيراس مول الشروق", "مدينة الشروق", 30.15074, 31.62709),
+        CityPlace("mall_sky", "سكاي مول الشروق", "طريق الشهداء · الشروق", 30.17098, 31.59619),
+        CityPlace("mall_value", "فاليو مول الشروق", "مدينة الشروق", 30.15580, 31.64045),
+        CityPlace("mall_town_center_shorouk", "تاون سنتر مول الشروق", "وسط مدينة الشروق", 30.16381, 31.63831),
+        CityPlace("mall_future_shorouk", "فيوتشر مول الشروق", "مدينة الشروق", 30.16444, 31.65153),
+        CityPlace("mall_country", "كانتري مول الشروق", "مدينة الشروق", 30.16378, 31.61203),
+        CityPlace("mall_the_gate", "مول البوابة ومون يارد", "مدينة الشروق", 30.16288, 31.64044),
+        CityPlace("mall_marbella", "ماربيلا مول الشروق", "مدينة الشروق", 30.13911, 31.63318),
+        CityPlace("mall_high_city", "هاي سيتي مول العبور", "العبور", 30.22404, 31.46046),
+        CityPlace("mall_open_air", "أوبن إير مول (بوابة ٢)", "بوابة مدينتي ٢ · الشروق", 30.10778, 31.62718),
+        CityPlace("obour_market", "سوق العبور للجملة", "طريق الإسماعيلية · العبور", 30.16565, 31.47064),
+
+        // --- Hospitals, Medical Centers, Clubs & Entertainment ---
+        CityPlace("med_imc", "المركز الطبي العالمي (IMC)", "طريق مصر الإسماعيلية · الشروق", 30.19418, 31.65666),
+        CityPlace("med_farid_habib", "مستشفى فريد حبيب العبور", "مدينة العبور", 30.22214, 31.48269),
+        CityPlace("med_almashfa", "مستشفى المشفى الشروق", "طريق الإسماعيلية · الشروق", 30.19826, 31.65535),
+        CityPlace("club_heliopolis", "نادي هليوبوليس الرياضي الشروق", "مدينة الشروق", 30.12982, 31.61562),
+        CityPlace("shorouk_club", "نادي الشروق الرياضي", "حي النادي · مدينة الشروق", 30.12890, 31.61550),
+        CityPlace("club_obour", "نادي العبور الرياضي", "مدينة العبور", 30.23399, 31.45413),
+        CityPlace("club_autovroom", "أوتو فروم العبور (AutoVroom)", "الحي الترفيهي · العبور", 30.20138, 31.45528),
+        CityPlace("club_aqua_park", "أكوا بارك طريق الإسماعيلية", "طريق الإسماعيلية · المستقبل", 30.17582, 31.53800),
+        CityPlace("club_salam_stadium", "ستاد السلام", "طريق السلام · العبور", 30.17442, 31.43509)
     )
+
+    fun landmarkTypeOf(placeId: String): LandmarkType = when {
+        placeId.startsWith("edu_") -> LandmarkType.EDUCATION
+        placeId.startsWith("mall_") || placeId == "obour_golf" || placeId == "shorouk_panoramic" || placeId == "obour_market" -> LandmarkType.MALL_MARKET
+        placeId.startsWith("med_") || placeId.startsWith("club_") || placeId == "shorouk_club" -> LandmarkType.HEALTH_CLUB
+        else -> LandmarkType.HUB_TRANSIT
+    }
 
     fun contains(point: LatLng): Boolean = contains(point.lat, point.lng)
 
@@ -98,7 +159,10 @@ object ServiceArea {
         BLOCK_400("block_400", "بلوك 400", "Block 400", "عمارات 402 – 468", "Buildings 402 – 468", "400"),
         BLOCK_100_200("block_100_200", "بلوك 100 – 200", "Block 100–200", "عمارات 101 – 208", "Buildings 101 – 208", "100+"),
         BLOCK_UNDER_100("block_50", "عمارات 53 – 58", "Buildings 53–58", "قطاع 50 · مدينة المستقبل", "Sector 50 · Mostakbal", "50"),
-        HUBS("hubs", "المعالم والمناطق", "City Hubs", "المستقبل · الشروق · العبور", "Mostakbal · Shorouk · Obour", "★")
+        LANDMARKS_MALLS("landmarks_malls", "المولات والأسواق", "Malls & Markets", "كارفور · جولف سيتي · بانوراما · الأسواق", "Carrefour · Golf City · Malls", "🛍"),
+        LANDMARKS_EDU("landmarks_edu", "الجامعات والمدارس", "Universities & Schools", "البريطانية · MIU · الشروق · المدارس", "BUE · MIU · AOU · Schools", "🎓"),
+        LANDMARKS_HEALTH_CLUBS("landmarks_health", "المستشفيات والنوادي", "Hospitals & Clubs", "الطبي العالمي · فريد حبيب · النوادي", "IMC · Hospitals · Clubs", "🏥"),
+        HUBS("hubs", "المحطات والكمبوندات", "Hubs & LRT Stations", "القطار الكهربائي · كمبوندات · مداخل", "LRT · Compounds · Hubs", "★")
     }
 
     data class SectorGroup(
@@ -195,14 +259,16 @@ object ServiceArea {
         }
     }
 
-    /** Returns ordered sector cards with their sorted buildings for 2-step sector -> building picking. */
+    /** Returns ordered sector cards with their sorted buildings & verified city landmarks. */
     fun sectorGroups(): List<SectorGroup> {
         val groups = ArrayList<SectorGroup>(BuildingSector.entries.size)
         BuildingSector.entries.forEach { sector ->
-            val places = if (sector == BuildingSector.HUBS) {
-                SERVICE_AREA_LANDMARKS
-            } else {
-                loadedBySector[sector].orEmpty()
+            val places = when (sector) {
+                BuildingSector.HUBS -> SERVICE_AREA_LANDMARKS.filter { landmarkTypeOf(it.id) == LandmarkType.HUB_TRANSIT }
+                BuildingSector.LANDMARKS_EDU -> SERVICE_AREA_LANDMARKS.filter { landmarkTypeOf(it.id) == LandmarkType.EDUCATION }
+                BuildingSector.LANDMARKS_MALLS -> SERVICE_AREA_LANDMARKS.filter { landmarkTypeOf(it.id) == LandmarkType.MALL_MARKET }
+                BuildingSector.LANDMARKS_HEALTH_CLUBS -> SERVICE_AREA_LANDMARKS.filter { landmarkTypeOf(it.id) == LandmarkType.HEALTH_CLUB }
+                else -> loadedBySector[sector].orEmpty()
             }
             if (places.isNotEmpty()) {
                 groups.add(SectorGroup(sector, places))
@@ -215,8 +281,8 @@ object ServiceArea {
     fun buildingCount(): Int = loadedBuildings.size
 
     /**
-     * Fast ranked search across main hubs + all 692 El-Mostakbal City buildings.
-     * Strips Arabic/English "building" prefixes so typing "عمارة 438" or "438" both match instantly.
+     * Fast ranked search across main landmarks + all 692 El-Mostakbal City buildings.
+     * Strips Arabic/English "building" prefixes so typing "عمارة 438" or "كارفور" both match instantly.
      */
     fun matchingLandmarks(query: String): List<CityPlace> {
         val raw = query.trim().lowercase(Locale.ROOT)
@@ -236,7 +302,8 @@ object ServiceArea {
 
         val landmarkMatches = SERVICE_AREA_LANDMARKS.filter { place ->
             place.name.lowercase(Locale.ROOT).contains(raw) ||
-                place.subtitle.lowercase(Locale.ROOT).contains(raw)
+                place.subtitle.lowercase(Locale.ROOT).contains(raw) ||
+                place.name.lowercase(Locale.ROOT).contains(normalized)
         }
 
         val scoredBuildings = loadedBuildings.mapNotNull { place ->
@@ -257,7 +324,7 @@ object ServiceArea {
             .map { it.second }
             .take(50)
 
-        return (landmarkMatches + scoredBuildings).take(55)
+        return (landmarkMatches + scoredBuildings).take(60)
     }
 
     fun zoneNameFor(lat: Double, lng: Double, isArabic: Boolean): String {

@@ -5,9 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -15,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -33,10 +40,12 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.strings
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CargoSplashOverlay
 import com.example.ui.theme.EmberGoTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -75,42 +84,57 @@ private fun EmberRootContent() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
+    var showSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(900L)
+        showSplash = false
+    }
+
     CompositionLocalProvider(
         LocalLayoutDirection provides if (appLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalAppLanguage provides appLanguage,
         LocalAppStrings provides appLanguage.strings()
     ) {
-        val user = currentUser
-        if (user == null) {
-            AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-                onToggleLanguage = onToggleLanguage
-            )
-        } else {
-            val uid = user.uid
-            key(uid) {
-                val vm: EmberViewModel = viewModel(
-                    key = uid,
-                    factory = viewModelFactory {
-                        initializer {
-                            EmberViewModel(
-                                currentUserId = uid,
-                                userEmail = user.email.orEmpty(),
-                                initialDisplayName = user.displayName.orEmpty(),
-                                initialPhotoUrl = user.photoUrl?.toString().orEmpty(),
-                                repository = EmberRepository(context),
-                                locationTracker = LocationTracker(context),
-                                rolePreferences = rolePreferences,
-                                captainDocsStore = CaptainDocsStore(context)
-                            )
-                        }
-                    }
-                )
-                EmberAppShell(
-                    viewModel = vm,
-                    userEmail = user.email.orEmpty(),
+        Box(modifier = Modifier.fillMaxSize()) {
+            val user = currentUser
+            if (user == null) {
+                AuthScreen(
+                    onAuthSuccess = { currentUser = Firebase.auth.currentUser },
                     onToggleLanguage = onToggleLanguage
                 )
+            } else {
+                val uid = user.uid
+                key(uid) {
+                    val vm: EmberViewModel = viewModel(
+                        key = uid,
+                        factory = viewModelFactory {
+                            initializer {
+                                EmberViewModel(
+                                    currentUserId = uid,
+                                    userEmail = user.email.orEmpty(),
+                                    initialDisplayName = user.displayName.orEmpty(),
+                                    initialPhotoUrl = user.photoUrl?.toString().orEmpty(),
+                                    repository = EmberRepository(context),
+                                    locationTracker = LocationTracker(context),
+                                    rolePreferences = rolePreferences,
+                                    captainDocsStore = CaptainDocsStore(context)
+                                )
+                            }
+                        }
+                    )
+                    EmberAppShell(
+                        viewModel = vm,
+                        userEmail = user.email.orEmpty(),
+                        onToggleLanguage = onToggleLanguage
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showSplash,
+                exit = fadeOut(animationSpec = tween(durationMillis = 250))
+            ) {
+                CargoSplashOverlay()
             }
         }
     }

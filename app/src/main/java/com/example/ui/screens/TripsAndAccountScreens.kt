@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.History
@@ -35,12 +36,14 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -104,8 +107,12 @@ import kotlinx.coroutines.launch
 import com.example.ui.i18n.LanguageToggleButton
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import androidx.compose.ui.graphics.asImageBitmap
+import com.example.ui.theme.AzureBlueContainer
+import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
+import com.example.ui.theme.CoalSurface
 import com.example.ui.theme.CoalVoid
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
@@ -116,14 +123,17 @@ import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
+import com.example.ui.theme.TextSecondary
 
 @Composable
 fun TripsHistoryScreen(
     history: List<Pair<Ride, UserRole>>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteTrip: (Ride, UserRole) -> Unit = { _, _ -> }
 ) {
     val strings = LocalAppStrings.current
     val isAr = LocalAppLanguage.current.isRtl
+    var pendingDelete by remember { mutableStateOf<Pair<Ride, UserRole>?>(null) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -200,11 +210,14 @@ fun TripsHistoryScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     StatusPill(
                                         text = if (role == UserRole.RIDER) strings.rider else strings.driver,
-                                        containerColor = EmberOrangeContainer,
-                                        contentColor = EmberOrangeGlow
+                                        containerColor = if (role == UserRole.DRIVER) AzureBlueContainer else EmberOrangeContainer,
+                                        contentColor = if (role == UserRole.DRIVER) AzureBlueGlow else EmberOrangeGlow
                                     )
                                     StatusPill(
                                         text = ride.statusEnum.label,
@@ -212,11 +225,29 @@ fun TripsHistoryScreen(
                                         contentColor = statusColor.first
                                     )
                                 }
-                                Text(
-                                    text = "${"%.0f".format(ride.displayFare)}",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${"%.0f".format(ride.displayFare)}",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (ride.statusEnum == RideStatus.COMPLETED || ride.statusEnum == RideStatus.CANCELLED) {
+                                        IconButton(
+                                            onClick = { pendingDelete = ride to role },
+                                            modifier = Modifier.testTag("delete_trip_history_${ride.id}_${role.name.lowercase()}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = if (isAr) "حذف الرحلة من السجل" else "Remove trip from history",
+                                                tint = TextSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             RouteSummaryBlock(
                                 pickupName = ride.pickupName,
@@ -244,6 +275,62 @@ fun TripsHistoryScreen(
                 }
             }
         }
+    }
+
+    val confirmTarget = pendingDelete
+    if (confirmTarget != null) {
+        val (rideToDelete, roleToDelete) = confirmTarget
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            containerColor = CoalSurface,
+            title = {
+                Text(
+                    text = if (isAr) "حذف الرحلة من السجل؟" else "Remove trip from history?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAr) {
+                        "هل تريد حذف رحلة (${rideToDelete.pickupName} → ${rideToDelete.dropoffName}) من سجل رحلاتك؟"
+                    } else {
+                        "Remove (${rideToDelete.pickupName} → ${rideToDelete.dropoffName}) from your trip history?"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteTrip(rideToDelete, roleToDelete)
+                        pendingDelete = null
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_delete_trip_history")
+                ) {
+                    Text(
+                        text = if (isAr) "حذف" else "Remove",
+                        color = SignalRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (isAr) "إلغاء" else "Cancel",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -1050,15 +1137,20 @@ fun AccountScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Image(
-                        painter = painterResource(id = R.drawable.img_driver_car),
-                        contentDescription = "Cargo sedan",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
+                    val uploadedVehicleBitmap = remember(vehiclePhotoData) {
+                        CaptainDocsStore.decodeDataUriBitmap(vehiclePhotoData)
+                    }
+                    if (uploadedVehicleBitmap != null) {
+                        Image(
+                            bitmap = uploadedVehicleBitmap.asImageBitmap(),
+                            contentDescription = if (isAr) "صورة مركبتك" else "Your vehicle photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                    }
 
                     // Vehicle Type Selector: Car vs Motorcycle
                     Row(

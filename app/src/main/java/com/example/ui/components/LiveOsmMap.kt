@@ -116,11 +116,15 @@ fun LiveOsmMap(
     val drawables = remember(context) {
         MapMarkerDrawables(
             userPin = createCirclePinDrawable(context, 0xFFFF5A1F.toInt(), 0x44FF5A1F, 28),
-            pickupPin = createCirclePinDrawable(context, 0xFF22C55E.toInt(), 0x4422C55E, 32),
-            dropoffPin = createSquarePinDrawable(context, 0xFFFF5A1F.toInt(), 0x44FF5A1F, 32),
+            pickupPin = createPickupBadgeDrawable(context),
+            dropoffPin = createFlagBadgeDrawable(context),
             radarPin = createCirclePinDrawable(context, 0xFFFF7A4A.toInt(), 0x55FF5A1F, 26),
             nearbyCar = createCarDrawable(context, 0xFF22C55E.toInt()),
-            activeDriverArrow = createDriverArrowDrawable(context)
+            activeDriverArrow = createDriverArrowDrawable(context),
+            landmarkHub = createLandmarkPinDrawable(context, 0xFF3B82F6.toInt(), "★"),
+            landmarkEdu = createLandmarkPinDrawable(context, 0xFFA855F7.toInt(), "U"),
+            landmarkMall = createLandmarkPinDrawable(context, 0xFFF59E0B.toInt(), "M"),
+            landmarkHealth = createLandmarkPinDrawable(context, 0xFF10B981.toInt(), "+")
         )
     }
 
@@ -235,32 +239,17 @@ fun LiveOsmMap(
                 }
                 map.overlays.add(serviceZoneOverlay)
 
-                // 1. Optional 3x3 Geohash Sector grid (Captain Radar mode)
+                // 1. Hexagonal 7-cell Ring-1 Spatial Grid (uniform radial matching without square distortion)
                 if (showGeohashGrid) {
-                    val latStep = 0.0055
-                    val lngStep = 0.0110
-                    for (dLat in -1..1) {
-                        for (dLng in -1..1) {
-                            val b = GeoHash.cellBounds(
-                                userLocation.lat + dLat * latStep,
-                                userLocation.lng + dLng * lngStep,
-                                precision = 6
-                            )
-                            val isCenter = dLat == 0 && dLng == 0
-                            val poly = Polygon(map).apply {
-                                points = listOf(
-                                    GeoPoint(b.minLat, b.minLng),
-                                    GeoPoint(b.maxLat, b.minLng),
-                                    GeoPoint(b.maxLat, b.maxLng),
-                                    GeoPoint(b.minLat, b.maxLng)
-                                )
-                                fillPaint.color = if (isCenter) 0x20FF5A1F else 0x0BFF5A1F
-                                outlinePaint.color = if (isCenter) 0xAAFF5A1F.toInt() else 0x44FF5A1F
-                                outlinePaint.strokeWidth = if (isCenter) 4f else 2f
-                                infoWindow = null
-                            }
-                            map.overlays.add(poly)
+                    GeoHash.neighborHexPolygons(userLocation.lat, userLocation.lng).forEach { (isCenter, vertices) ->
+                        val poly = Polygon(map).apply {
+                            points = vertices.map { GeoPoint(it.lat, it.lng) }
+                            fillPaint.color = if (isCenter) 0x22FF5A1F else 0x0CFF5A1F
+                            outlinePaint.color = if (isCenter) 0xCCFF5A1F.toInt() else 0x55FF5A1F
+                            outlinePaint.strokeWidth = if (isCenter) 4.5f else 2.2f
+                            infoWindow = null
                         }
+                        map.overlays.add(poly)
                     }
                 }
 
@@ -309,6 +298,32 @@ fun LiveOsmMap(
                         infoWindow = null
                     }
                     map.overlays.add(line)
+                }
+
+                // 3.5 Verified city landmarks inside boundary (Universities, Malls, Hospitals, Clubs, LRT Stations)
+                ServiceArea.SERVICE_AREA_LANDMARKS.forEach { landmark ->
+                    val lmIcon = when (ServiceArea.landmarkTypeOf(landmark.id)) {
+                        ServiceArea.LandmarkType.EDUCATION -> drawables.landmarkEdu
+                        ServiceArea.LandmarkType.MALL_MARKET -> drawables.landmarkMall
+                        ServiceArea.LandmarkType.HEALTH_CLUB -> drawables.landmarkHealth
+                        ServiceArea.LandmarkType.HUB_TRANSIT -> drawables.landmarkHub
+                    }
+                    val m = Marker(map).apply {
+                        position = GeoPoint(landmark.lat, landmark.lng)
+                        icon = lmIcon
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        title = landmark.name
+                        snippet = landmark.subtitle
+                        setOnMarkerClickListener { marker, _ ->
+                            if (currentPickTarget != MapPickTarget.NONE) {
+                                currentOnMapTap(LatLng(landmark.lat, landmark.lng))
+                            } else {
+                                marker.showInfoWindow()
+                            }
+                            true
+                        }
+                    }
+                    map.overlays.add(m)
                 }
 
                 // 4. Open radar ride pins (Captain mode)
@@ -443,8 +458,41 @@ private data class MapMarkerDrawables(
     val dropoffPin: BitmapDrawable,
     val radarPin: BitmapDrawable,
     val nearbyCar: BitmapDrawable,
-    val activeDriverArrow: BitmapDrawable
+    val activeDriverArrow: BitmapDrawable,
+    val landmarkHub: BitmapDrawable,
+    val landmarkEdu: BitmapDrawable,
+    val landmarkMall: BitmapDrawable,
+    val landmarkHealth: BitmapDrawable
 )
+
+private fun createLandmarkPinDrawable(
+    context: Context,
+    fillColor: Int,
+    glyph: String
+): BitmapDrawable {
+    val px = dpToPx(context, 22)
+    val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val c = px / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = 0x55000000
+    canvas.drawCircle(c, c + dpToPx(context, 1), px * 0.44f, paint)
+    paint.color = fillColor
+    canvas.drawCircle(c, c, px * 0.42f, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = dpToPx(context, 2).toFloat()
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(c, c, px * 0.40f, paint)
+    paint.style = Paint.Style.FILL
+    paint.color = android.graphics.Color.WHITE
+    paint.textAlign = Paint.Align.CENTER
+    paint.textSize = px * 0.46f
+    paint.isFakeBoldText = true
+    val fm = paint.fontMetrics
+    val textY = c - (fm.ascent + fm.descent) / 2f
+    canvas.drawText(glyph, c, textY, paint)
+    return BitmapDrawable(context.resources, bmp)
+}
 
 private fun dpToPx(context: Context, dp: Int): Int =
     (dp * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
@@ -470,25 +518,60 @@ private fun createCirclePinDrawable(
     return BitmapDrawable(context.resources, bmp)
 }
 
-private fun createSquarePinDrawable(
-    context: Context,
-    coreColor: Int,
-    haloColor: Int,
-    sizeDp: Int
-): BitmapDrawable {
-    val px = dpToPx(context, sizeDp)
+private fun createPickupBadgeDrawable(context: Context): BitmapDrawable {
+    val px = dpToPx(context, 38)
     val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
     val c = px / 2f
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = haloColor
+    paint.color = 0x4422C55E
     canvas.drawCircle(c, c, px * 0.48f, paint)
-    val outer = px * 0.28f
-    paint.color = android.graphics.Color.WHITE
-    canvas.drawRoundRect(RectF(c - outer, c - outer, c + outer, c + outer), px * 0.08f, px * 0.08f, paint)
-    val inner = px * 0.19f
-    paint.color = coreColor
-    canvas.drawRoundRect(RectF(c - inner, c - inner, c + inner, c + inner), px * 0.05f, px * 0.05f, paint)
+    val r = px * 0.34f
+    paint.color = 0xFF1E2024.toInt()
+    canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = dpToPx(context, 2).toFloat()
+    paint.color = 0xFF22C55E.toInt()
+    canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
+    paint.style = Paint.Style.FILL
+    paint.color = 0xFFECE8E1.toInt()
+    // Minimal person head + shoulders
+    canvas.drawCircle(c, c - px * 0.10f, px * 0.08f, paint)
+    val shoulders = AndroidPath().apply {
+        moveTo(c - px * 0.16f, c + px * 0.16f)
+        quadTo(c, c - px * 0.01f, c + px * 0.16f, c + px * 0.16f)
+        close()
+    }
+    canvas.drawPath(shoulders, paint)
+    return BitmapDrawable(context.resources, bmp)
+}
+
+private fun createFlagBadgeDrawable(context: Context): BitmapDrawable {
+    val px = dpToPx(context, 38)
+    val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val c = px / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = 0x44FF5A1F
+    canvas.drawCircle(c, c, px * 0.48f, paint)
+    val r = px * 0.34f
+    paint.color = 0xFF1E2024.toInt()
+    canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = dpToPx(context, 2).toFloat()
+    paint.color = 0xFFFF5A1F.toInt()
+    canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
+    // Pole + Flag
+    paint.style = Paint.Style.FILL
+    paint.color = 0xFFFF7A4A.toInt()
+    canvas.drawRect(c - px * 0.12f, c - px * 0.17f, c - px * 0.07f, c + px * 0.18f, paint)
+    val flag = AndroidPath().apply {
+        moveTo(c - px * 0.07f, c - px * 0.17f)
+        lineTo(c + px * 0.17f, c - px * 0.09f)
+        lineTo(c - px * 0.07f, c + px * 0.01f)
+        close()
+    }
+    canvas.drawPath(flag, paint)
     return BitmapDrawable(context.resources, bmp)
 }
 

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AdminNotification
 import com.example.data.AppReview
 import com.example.data.PasswordResetRequest
 import com.example.data.PricingConfig
@@ -127,6 +130,7 @@ fun AdminDashboardScreen(
     reviews: List<AppReview> = emptyList(),
     recoveryCodes: List<RecoveryCode> = emptyList(),
     passwordResetRequests: List<PasswordResetRequest> = emptyList(),
+    sentNotifications: List<AdminNotification> = emptyList(),
     isBusy: Boolean,
     onSavePricing: (PricingConfig) -> Unit,
     onUpdateVerification: (userId: String, status: String) -> Unit,
@@ -136,6 +140,7 @@ fun AdminDashboardScreen(
     onExtendSubscriptionDays: (userId: String, currentUntilMillis: Long, days: Int) -> Unit = { _, _, _ -> },
     onRevokeSubscription: (userId: String) -> Unit = {},
     onSendNotification: (targetUserId: String, targetName: String, title: String, body: String) -> Unit = { _, _, _, _ -> },
+    onDeleteNotification: (notifId: String) -> Unit = {},
     onGenerateRecoveryCode: (targetContact: String, targetUserId: String, ttlMinutes: Int, fulfillRequestId: String) -> Unit = { _, _, _, _ -> },
     onRevokeRecoveryCode: (code: String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -301,8 +306,10 @@ fun AdminDashboardScreen(
             )
             AdminSection.ALERTS -> AdminAlertsSection(
                 users = users,
+                sentNotifications = sentNotifications,
                 isBusy = isBusy,
                 onSendNotification = onSendNotification,
+                onDeleteNotification = onDeleteNotification,
                 modifier = Modifier.weight(1f)
             )
             AdminSection.REVIEWS -> AdminReviewsSection(
@@ -979,8 +986,10 @@ private fun AccountModerationSection(
 @Composable
 private fun AdminAlertsSection(
     users: List<UserProfile>,
+    sentNotifications: List<AdminNotification>,
     isBusy: Boolean,
     onSendNotification: (targetUserId: String, targetName: String, title: String, body: String) -> Unit,
+    onDeleteNotification: (notifId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isAr = LocalAppLanguage.current.isRtl
@@ -1077,6 +1086,16 @@ private fun AdminAlertsSection(
                     modifier = Modifier.fillMaxWidth().testTag("admin_alert_body_input")
                 )
 
+                Text(
+                    text = if (isAr) {
+                        "الإشعار الموجه لشخص محدد بيتحذف تلقائياً أول ما يشوفه. الإشعار العام بيوصل لكل مستخدم مرة واحدة بس وتقدر تحذفه هنا في أي وقت."
+                    } else {
+                        "Direct messages auto-delete once the recipient sees them. Broadcasts show once per user and can be deleted here anytime."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
                 EmberPrimaryButton(
                     text = if (isAr) "إرسال الإشعار إلى ($selectedTargetName)" else "Send to ($selectedTargetName)",
                     loading = isBusy,
@@ -1091,6 +1110,71 @@ private fun AdminAlertsSection(
                 )
             }
         }
+
+        if (sentNotifications.isNotEmpty()) {
+            Text(
+                text = if (isAr) "الإشعارات النشطة في قاعدة البيانات (${sentNotifications.size})"
+                else "Active Notifications in Database (${sentNotifications.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+            sentNotifications.forEach { notif ->
+                val isBroadcast = notif.targetUserId == "ALL"
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = CoalCard,
+                    border = BorderStroke(1.dp, CoalBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            StatusPill(
+                                text = if (isBroadcast) {
+                                    if (isAr) "إشعار عام للكل" else "Broadcast · All"
+                                } else {
+                                    if (isAr) "موجه لـ ${notif.targetName.ifBlank { "مستخدم" }} (في انتظار القراءة)"
+                                    else "Direct → ${notif.targetName.ifBlank { "User" }} (unread)"
+                                },
+                                containerColor = if (isBroadcast) SignalGreenContainer else EmberOrangeContainer,
+                                contentColor = if (isBroadcast) SignalGreen else EmberOrangeGlow
+                            )
+                            Text(
+                                text = notif.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = notif.body,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeleteNotification(notif.id) },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("admin_delete_notif_${notif.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = if (isAr) "حذف الإشعار" else "Delete notification",
+                                tint = SignalRed,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 

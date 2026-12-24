@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,11 +61,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import com.example.data.CaptainDocsStore
 import com.example.data.OFFER_DURATION_MS
+import com.example.data.OfferStatus
 import com.example.data.Ride
+import com.example.data.RideOffer
 import com.example.data.RideStatus
 import com.example.data.UserProfile
+import com.example.data.VehicleType
+import com.example.ui.CaptainEarningsStats
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CancelReasonDialog
 import com.example.ui.components.EmberOutlinedButton
@@ -73,9 +85,11 @@ import com.example.ui.components.PaymentMethodBadge
 import com.example.ui.components.RouteSummaryBlock
 import com.example.ui.components.StatusPill
 import com.example.ui.i18n.LocalAppStrings
-import com.example.data.VehicleType
 import com.example.ui.i18n.LocalAppLanguage
 import kotlinx.coroutines.delay
+import com.example.ui.theme.AzureBlue
+import com.example.ui.theme.AzureBlueContainer
+import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -88,10 +102,13 @@ import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
+import com.example.ui.theme.TextSecondary
 
 @Composable
 fun DriverFlowSheet(
     profile: UserProfile,
+    isProfileLoading: Boolean = false,
+    dashboardStats: CaptainEarningsStats = CaptainEarningsStats(),
     currencyLabel: String = "EGP",
     enforceSubscription: Boolean = false,
     monthlySubscriptionFee: Double = 100.0,
@@ -102,6 +119,7 @@ fun DriverFlowSheet(
     unreadChatCount: Int,
     isBusy: Boolean,
     offerExpiries: Map<String, Long> = emptyMap(),
+    captainOffers: Map<String, RideOffer> = emptyMap(),
     onToggleOnline: (Boolean) -> Unit,
     onAcceptAtRiderFare: (Ride) -> Unit = {},
     onSendOffer: (Ride, Double) -> Unit,
@@ -115,6 +133,7 @@ fun DriverFlowSheet(
     val isAr = LocalAppLanguage.current.isRtl
     var showCancelDialog by remember { mutableStateOf(false) }
     val blockedReason: String? = when {
+        isProfileLoading -> null
         profile.accountDisabled -> if (isAr) "تم تعطيل حسابك من قِبل الإدارة." else "Your account has been disabled by Admin."
         profile.isCurrentlyBanned -> if (isAr) "حسابك محظور مؤقتاً — راجع الإدارة." else "Your account is temporarily suspended."
         !profile.isVerifiedCaptain -> if (isAr) "حسابك قيد مراجعة الإدارة — بعد التأكد من بياناتك والبطاقة هتقدر تشتغل فوراً."
@@ -289,41 +308,66 @@ fun DriverFlowSheet(
         }
 
         if (!isOnline) {
+            val uploadedVehicleBitmap = remember(profile.vehiclePhotoData) {
+                CaptainDocsStore.decodeDataUriBitmap(profile.vehiclePhotoData)
+            }
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = CoalCard,
-                border = BorderStroke(1.dp, CoalBorder),
+                border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_driver_car),
-                        contentDescription = "Driver vehicle",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(130.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
-                    Spacer(Modifier.height(12.dp))
+                    if (uploadedVehicleBitmap != null) {
+                        Image(
+                            bitmap = uploadedVehicleBitmap.asImageBitmap(),
+                            contentDescription = if (isAr) "صورة مركبة الكابتن" else "Captain vehicle photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(145.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = AzureBlueContainer,
+                            border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (profile.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
+                                    contentDescription = profile.vehicleSummary,
+                                    tint = AzureBlueGlow,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Text(
                         text = "${profile.vehicleSummary} · ${profile.vehiclePlate}",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Go online to receive nearby passenger requests and send your own fare offers.",
+                        text = if (isAr) "افتح الأونلاين لاستقبال طلبات الركاب القريبة وبعت عروضك فوراً."
+                        else "Go online to receive nearby passenger requests and send your own fare offers.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(14.dp))
                     EmberPrimaryButton(
                         text = if (isAr) "ابدأ الشغل (أونلاين)" else "Go Online",
-                        enabled = blockedReason == null,
+                        enabled = !isProfileLoading && blockedReason == null,
                         onClick = { onToggleOnline(true) },
                         testTag = "driver_go_online_button",
                         modifier = Modifier.fillMaxWidth()
@@ -334,7 +378,7 @@ fun DriverFlowSheet(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = CoalCard,
-                border = BorderStroke(1.dp, CoalBorder),
+                border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -344,7 +388,7 @@ fun DriverFlowSheet(
                     Icon(
                         imageVector = Icons.Rounded.Radar,
                         contentDescription = "Scanning nearby requests",
-                        tint = EmberOrangeGlow,
+                        tint = AzureBlueGlow,
                         modifier = Modifier.size(38.dp)
                     )
                     Spacer(Modifier.height(10.dp))
@@ -375,11 +419,19 @@ fun DriverFlowSheet(
                     currencyLabel = currencyLabel,
                     isBusy = isBusy,
                     offerExpiresAtMillis = offerExpiries[ride.id] ?: 0L,
+                    existingOffer = captainOffers[ride.id],
                     onAcceptAtRiderFare = { onAcceptAtRiderFare(ride) },
                     onSendOffer = { price -> onSendOffer(ride, price) }
                 )
             }
         }
+
+        // Captain Daily (resets 12:00 AM) + Lifetime Earnings & Cash/Wallet Dashboard
+        CaptainEarningsDashboardCard(
+            stats = dashboardStats,
+            currencyLabel = currencyLabel,
+            isAr = isAr
+        )
     }
 }
 
@@ -389,28 +441,33 @@ private fun DriverRadarRideCard(
     currencyLabel: String,
     isBusy: Boolean,
     offerExpiresAtMillis: Long = 0L,
+    existingOffer: RideOffer? = null,
     onAcceptAtRiderFare: () -> Unit,
     onSendOffer: (Double) -> Unit
 ) {
     val isAr = LocalAppLanguage.current.isRtl
     val vehicleLabel = if (isAr) ride.vehicleTypeEnum.labelAr else ride.vehicleTypeEnum.labelEn
     var customExpanded by remember { mutableStateOf(false) }
-    var customBidText by remember(ride.id) { mutableStateOf("%.0f".format(ride.suggestedFare)) }
-    var nowMillis by remember(ride.id, offerExpiresAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(ride.id, offerExpiresAtMillis) {
-        if (offerExpiresAtMillis > 0L) {
+    val midpoint = kotlin.math.round((ride.riderOfferFare + ride.suggestedFare) / 2.0).coerceAtLeast(1.0)
+    var customBidText by remember(ride.id) { mutableStateOf("%.0f".format(midpoint)) }
+    val effectiveExpiry = maxOf(offerExpiresAtMillis, existingOffer?.expiresAtMillis ?: 0L)
+    var nowMillis by remember(ride.id, effectiveExpiry) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(ride.id, effectiveExpiry) {
+        if (effectiveExpiry > 0L) {
             while (true) {
                 val cur = System.currentTimeMillis()
                 nowMillis = cur
-                if (cur >= offerExpiresAtMillis) break
+                if (cur >= effectiveExpiry) break
                 delay(500L)
             }
         }
     }
-    val hasSentOffer = offerExpiresAtMillis > 0L
-    val remainingOfferSec = if (hasSentOffer) ((offerExpiresAtMillis - nowMillis + 999L) / 1000L).toInt().coerceAtLeast(0) else 0
-    val offerActive = hasSentOffer && remainingOfferSec > 0
-    val offerExpired = hasSentOffer && remainingOfferSec == 0
+    val isDeclined = existingOffer?.statusEnum == OfferStatus.DECLINED
+    val hasSentOffer = effectiveExpiry > 0L || existingOffer != null
+    val remainingOfferSec = if (effectiveExpiry > 0L) ((effectiveExpiry - nowMillis + 999L) / 1000L).toInt().coerceAtLeast(0) else 0
+    val offerActive = !isDeclined && hasSentOffer && remainingOfferSec > 0
+    val offerExpired = !isDeclined && hasSentOffer && remainingOfferSec == 0
+    val sentPriceText = existingOffer?.let { " (${it.offerPrice.toInt()} $currencyLabel)" }.orEmpty()
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -477,9 +534,15 @@ private fun DriverRadarRideCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
-                if (offerActive) {
+                if (isDeclined) {
                     StatusPill(
-                        text = if (isAr) "تم إرسال العرض · متبقي ${remainingOfferSec}ث" else "Offer sent · ${remainingOfferSec}s left",
+                        text = if (isAr) "اترفض$sentPriceText — عدّل سعرك وابعت تاني" else "Declined$sentPriceText — send new price",
+                        containerColor = SignalRedContainer,
+                        contentColor = SignalRed
+                    )
+                } else if (offerActive) {
+                    StatusPill(
+                        text = if (isAr) "وصل للراكب$sentPriceText · متبقي ${remainingOfferSec}ث" else "Live$sentPriceText · ${remainingOfferSec}s left",
                         containerColor = SignalAmberContainer,
                         contentColor = SignalAmber
                     )
@@ -519,35 +582,42 @@ private fun DriverRadarRideCard(
                 onClick = onAcceptAtRiderFare
             )
 
-            // Quick Counter-Offer Row
+            // Two-Way Price Convergence Quick Counter-Offers (-5 / Midpoint / +5 / +10 / Custom)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (ride.riderOfferFare >= 15.0) {
+                    EmberOutlinedButton(
+                        text = "-5",
+                        enabled = !isBusy,
+                        onClick = { onSendOffer((ride.riderOfferFare - 5.0).coerceAtLeast(1.0)) }
+                    )
+                }
+                if (kotlin.math.abs(ride.suggestedFare - ride.riderOfferFare) >= 3.0) {
+                    EmberOutlinedButton(
+                        text = if (isAr) "المقترح ${ride.suggestedFare.toInt()}" else "Mid ${ride.suggestedFare.toInt()}",
+                        enabled = !isBusy,
+                        onClick = { onSendOffer(ride.suggestedFare) }
+                    )
+                }
                 EmberOutlinedButton(
                     text = "+5",
                     enabled = !isBusy,
-                    onClick = { onSendOffer(ride.riderOfferFare + 5.0) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSendOffer(ride.riderOfferFare + 5.0) }
                 )
                 EmberOutlinedButton(
                     text = "+10",
                     enabled = !isBusy,
-                    onClick = { onSendOffer(ride.riderOfferFare + 10.0) },
-                    modifier = Modifier.weight(1f)
-                )
-                EmberOutlinedButton(
-                    text = "+20",
-                    enabled = !isBusy,
-                    onClick = { onSendOffer(ride.riderOfferFare + 20.0) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSendOffer(ride.riderOfferFare + 10.0) }
                 )
                 EmberOutlinedButton(
                     text = if (isAr) "عرض آخر" else "Custom",
                     enabled = !isBusy,
                     onClick = { customExpanded = !customExpanded },
-                    accentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1.3f)
+                    accentColor = MaterialTheme.colorScheme.onSurface
                 )
             }
 
@@ -764,9 +834,11 @@ private fun DriverCompletedRatingCard(
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold
             )
+            val methodLabelAr = ride.paymentMethodEnum.labelAr
+            val methodLabelEn = ride.paymentMethodEnum.labelEn
             Text(
-                text = if (isAr) "المبلغ المطلوب كاش: ${"%.0f".format(ride.displayFare)} $currencyLabel"
-                else "Collect cash: ${"%.0f".format(ride.displayFare)} $currencyLabel",
+                text = if (isAr) "المبلغ المطلوب ($methodLabelAr): ${"%.0f".format(ride.displayFare)} $currencyLabel"
+                else "Fare ($methodLabelEn): ${"%.0f".format(ride.displayFare)} $currencyLabel",
                 style = MaterialTheme.typography.titleMedium,
                 color = SignalGreen
             )
@@ -812,6 +884,344 @@ private fun DriverCompletedRatingCard(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CaptainEarningsDashboardCard(
+    stats: CaptainEarningsStats,
+    currencyLabel: String,
+    isAr: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = CoalCard,
+        border = BorderStroke(1.2.dp, AzureBlue.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("captain_earnings_dashboard")
+    ) {
+        Column(
+            modifier = Modifier
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            AzureBlueContainer.copy(alpha = 0.65f),
+                            CoalCard,
+                            EmberOrangeContainer.copy(alpha = 0.30f)
+                        )
+                    )
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = AzureBlueContainer,
+                        border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.5f)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Assessment,
+                                contentDescription = null,
+                                tint = AzureBlueGlow,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = if (isAr) "داش بورد الكابتن" else "Captain Earnings Dashboard",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = AzureBlueGlow,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (isAr) "اليومية تتجدد تلقائياً ١٢ منتصف الليل" else "Daily shift resets at 12:00 AM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AzureBlueGlow
+                            )
+                        }
+                    }
+                }
+                StatusPill(
+                    text = if (isAr) "اليوم" else "Today",
+                    containerColor = AzureBlueContainer,
+                    contentColor = AzureBlueGlow
+                )
+            }
+
+            // Section 1: Today's Shift (Resets at Midnight)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CoalElevated.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = if (isAr) "شغل النهاردة" else "Today's Earnings",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "${"%.0f".format(stats.todayEarnings)} $currencyLabel",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = SignalGreen,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmberOrangeContainer,
+                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "${stats.todayTrips}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = EmberOrangeGlow,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = if (isAr) "رحلة اليوم" else "Trips Today",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DashboardSplitTile(
+                            icon = Icons.Rounded.Payments,
+                            label = if (isAr) "كاش اليوم" else "Today Cash",
+                            amountText = "${"%.0f".format(stats.todayCash)} $currencyLabel",
+                            percentText = "${stats.todayCashPct}%",
+                            accent = SignalGreen,
+                            container = SignalGreenContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardSplitTile(
+                            icon = Icons.Rounded.AccountBalanceWallet,
+                            label = if (isAr) "محفظة / إنستاباي" else "Wallet / InstaPay",
+                            amountText = "${"%.0f".format(stats.todayWallet)} $currencyLabel",
+                            percentText = "${stats.todayWalletPct}%",
+                            accent = AzureBlueGlow,
+                            container = AzureBlueContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Section 2: Lifetime Totals (From First Day)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CoalElevated.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, CoalBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isAr) "إجمالي الشغل من البداية" else "All-Time Summary",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                        StatusPill(
+                            text = if (isAr) "${stats.totalTrips} رحلة إجمالاً" else "${stats.totalTrips} total trips",
+                            containerColor = CoalCard,
+                            contentColor = AzureBlueGlow
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column {
+                            Text(
+                                text = if (isAr) "إجمالي الأرباح" else "Total Revenue",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "${"%.0f".format(stats.totalEarnings)} $currencyLabel",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = EmberOrangeGlow,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Text(
+                            text = if (isAr) "كاش ${stats.totalCashPct}% · محفظة ${stats.totalWalletPct}%"
+                            else "Cash ${stats.totalCashPct}% · Wallet ${stats.totalWalletPct}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    // Visual Cash vs Wallet Ratio Bar
+                    if (stats.totalEarnings > 0.0) {
+                        val cashFraction = (stats.totalCash / stats.totalEarnings).toFloat().coerceIn(0f, 1f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(AzureBlueGlow)
+                        ) {
+                            if (cashFraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(cashFraction)
+                                        .background(SignalGreen)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DashboardSplitTile(
+                            icon = Icons.Rounded.Payments,
+                            label = if (isAr) "إجمالي الكاش" else "Total Cash",
+                            amountText = "${"%.0f".format(stats.totalCash)} $currencyLabel",
+                            percentText = "${stats.totalCashPct}%",
+                            accent = SignalGreen,
+                            container = SignalGreenContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardSplitTile(
+                            icon = Icons.Rounded.AccountBalanceWallet,
+                            label = if (isAr) "إجمالي المحفظة" else "Total Wallet",
+                            amountText = "${"%.0f".format(stats.totalWallet)} $currencyLabel",
+                            percentText = "${stats.totalWalletPct}%",
+                            accent = AzureBlueGlow,
+                            container = AzureBlueContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardSplitTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    amountText: String,
+    percentText: String,
+    accent: Color,
+    container: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = CoalCard,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = container
+                ) {
+                    Text(
+                        text = percentText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
         }
     }
 }

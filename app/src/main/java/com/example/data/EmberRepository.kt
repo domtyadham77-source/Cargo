@@ -15,8 +15,10 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
@@ -126,6 +128,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 }.filterValues { it != null }
                 docRef.set(payload).await()
             } else if (cleanMobile.isNotEmpty() || cleanWallet.isNotEmpty() || cleanMake.isNotEmpty() || cleanVehiclePhoto.isNotEmpty() || safeDocs > 0) {
+                val existingStatus = snap.getString("verificationStatus").orEmpty()
+                val alreadyVerified = existingStatus == "VERIFIED"
                 val updates = buildMap<String, Any?> {
                     if (cleanName.isNotBlank() && cleanName != "Cargo User") put("displayName", cleanName)
                     if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
@@ -139,7 +143,9 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     if (cleanPlate.isNotEmpty()) put("vehiclePlate", cleanPlate)
                     if (cleanVehiclePhoto.isNotEmpty()) put("vehiclePhotoData", cleanVehiclePhoto)
                     if (safeDocs > 0) {
-                        put("verificationStatus", "PENDING_REVIEW")
+                        if (!alreadyVerified) {
+                            put("verificationStatus", "PENDING_REVIEW")
+                        }
                         put("docsUploadedCount", safeDocs.toLong())
                     }
                     put("updatedAt", FieldValue.serverTimestamp())
@@ -160,10 +166,13 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "users/$uid"
         return try {
             val safeDocs = docsCount.coerceIn(0, 5)
-            db.collection("users").document(uid).update(
+            val docRef = db.collection("users").document(uid)
+            val existingStatus = runCatching { docRef.get().await().getString("verificationStatus").orEmpty() }.getOrDefault("")
+            val nextStatus = if (existingStatus == "VERIFIED") "VERIFIED" else if (safeDocs > 0) "PENDING_REVIEW" else "NONE"
+            docRef.update(
                 mapOf(
                     "docsUploadedCount" to safeDocs.toLong(),
-                    "verificationStatus" to if (safeDocs > 0) "PENDING_REVIEW" else "NONE",
+                    "verificationStatus" to nextStatus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -237,6 +246,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
             return Result.failure(IllegalArgumentException("Complete vehicle details and all 5 required documents first."))
         }
         return try {
+            val docRef = db.collection("users").document(uid)
+            val existingStatus = runCatching { docRef.get().await().getString("verificationStatus").orEmpty() }.getOrDefault("")
             val updates = buildMap<String, Any> {
                 put("hasRiderAccount", true)
                 put("hasCaptainAccount", true)
@@ -247,10 +258,12 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 if (cleanWallet.isNotEmpty()) put("walletNumber", cleanWallet)
                 if (cleanPhoto.isNotEmpty()) put("vehiclePhotoData", cleanPhoto)
                 put("docsUploadedCount", safeDocs.toLong())
-                put("verificationStatus", "PENDING_REVIEW")
+                if (existingStatus != "VERIFIED") {
+                    put("verificationStatus", "PENDING_REVIEW")
+                }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            db.collection("users").document(uid).update(updates).await()
+            docRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -529,6 +542,34 @@ class EmberRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun hideRideFromHistory(ride: Ride, asRole: UserRole): Result<Unit> {
+        val uid = requireUserId()
+        val status = ride.statusEnum
+        if (status != RideStatus.COMPLETED && status != RideStatus.CANCELLED) {
+            return Result.failure(IllegalStateException("Only finished or cancelled trips can be removed from history."))
+        }
+        val field = when {
+            asRole == UserRole.RIDER && ride.riderId == uid -> "hiddenByRider"
+            asRole == UserRole.DRIVER && ride.driverId == uid -> "hiddenByDriver"
+            else -> return Result.failure(IllegalStateException("You cannot remove this trip."))
+        }
+        val path = "rides/${ride.id}"
+        return try {
+            db.collection("rides").document(ride.id).update(
+                mapOf(
+                    field to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun advanceRideStatus(
         rideId: String,
         nextStatus: RideStatus,
@@ -620,6 +661,23 @@ class EmberRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeCaptainOffersForRides(rideIds: List<String>): Flow<Map<String, RideOffer>> {
+        val ids = rideIds.distinct().take(8)
+        if (ids.isEmpty()) return flowOf(emptyMap())
+        val perRideFlows = ids.map { rId ->
+            observeRideOffers(rId, "")
+                .map { list -> rId to list.firstOrNull() }
+                .catch { emit(rId to null) }
+        }
+        return combine(perRideFlows) { entries: Array<Pair<String, RideOffer?>> ->
+            buildMap<String, RideOffer> {
+                entries.forEach { (rId, offer) ->
+                    if (offer != null) put(rId, offer)
+                }
+            }
+        }
+    }
+
     suspend fun submitDriverOffer(
         ride: Ride,
         profile: UserProfile,
@@ -636,12 +694,16 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 )
             }
             val existing = offerRef.get().await()
-            val distToPickup = GeoHash.haversineKm(driverLocation, LatLng(ride.pickupLat, ride.pickupLng))
+            val straightDist = GeoHash.haversineKm(driverLocation, LatLng(ride.pickupLat, ride.pickupLng))
                 .coerceIn(0.0, 100.0)
-            val etaMins = GeoHash.estimateMinutes(distToPickup).toLong().coerceIn(1L, 180L)
+            val distToPickup = GeoHash.estimateRoadKm(straightDist)
+            val etaMins = GeoHash.estimateMinutes(distToPickup, profile.vehicleTypeEnum).toLong().coerceIn(1L, 180L)
             val safePrice = offerPrice.coerceIn(1.0, 10000.0)
             val expiresAt = System.currentTimeMillis() + OFFER_DURATION_MS
 
+            val safeSummary = profile.vehicleSummary.trim()
+                .ifBlank { profile.vehicleTypeEnum.labelEn }
+                .take(80)
             if (existing.exists()) {
                 val updates = buildMap<String, Any?> {
                     put("driverName", profile.displayName.trim().take(80).ifBlank { "Driver" })
@@ -649,7 +711,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     if (profile.mobileNumber.isNotBlank()) put("driverPhone", profile.mobileNumber.trim().take(24))
                     if (profile.walletNumber.isNotBlank()) put("driverWalletNumber", profile.walletNumber.trim().take(40))
                     put("vehicleType", profile.vehicleTypeEnum.name)
-                    put("vehicleSummary", profile.vehicleSummary.trim().take(80))
+                    put("vehicleSummary", safeSummary)
                     put("vehicleColor", profile.vehicleColor.trim().take(30))
                     put("vehiclePlate", profile.vehiclePlate.trim().uppercase().take(20).ifBlank { "EMB-100" })
                     if (profile.vehiclePhotoData.isNotBlank()) put("vehiclePhotoData", profile.vehiclePhotoData.take(40_000))
@@ -674,7 +736,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     if (profile.mobileNumber.isNotBlank()) put("driverPhone", profile.mobileNumber.trim().take(24))
                     if (profile.walletNumber.isNotBlank()) put("driverWalletNumber", profile.walletNumber.trim().take(40))
                     put("vehicleType", profile.vehicleTypeEnum.name)
-                    put("vehicleSummary", profile.vehicleSummary.trim().take(80))
+                    put("vehicleSummary", safeSummary)
                     put("vehicleColor", profile.vehicleColor.trim().take(30))
                     put("vehiclePlate", profile.vehiclePlate.trim().uppercase().take(20).ifBlank { "EMB-100" })
                     if (profile.vehiclePhotoData.isNotBlank()) put("vehiclePhotoData", profile.vehiclePhotoData.take(40_000))
@@ -1107,6 +1169,66 @@ class EmberRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllAdminNotificationsForAdmin(): Flow<List<AdminNotification>> = flow {
+        val uid = auth.currentUser?.uid.orEmpty()
+        val path = "admin_notifications"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdminNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .guardFirestoreFlow(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun deleteAdminNotification(notifId: String): Result<Unit> {
+        val cleanId = notifId.trim()
+        if (cleanId.isBlank()) return Result.failure(IllegalArgumentException("Invalid notification id."))
+        val path = "admin_notifications/$cleanId"
+        return try {
+            db.collection("admin_notifications").document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markBroadcastNotificationsSeen(notifIds: Collection<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanNew = notifIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanNew.isEmpty()) return Result.success(Unit)
+        val path = "users/$uid"
+        val ref = db.collection("users").document(uid)
+        return try {
+            db.runTransaction { txn ->
+                val snap = txn.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val current = (snap.get("seenNotificationIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+                val merged = (current + cleanNew).distinct().takeLast(150)
+                txn.update(
+                    ref,
+                    mapOf(
+                        "seenNotificationIds" to merged,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
