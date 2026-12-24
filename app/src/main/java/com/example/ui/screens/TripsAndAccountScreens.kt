@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import com.example.R
 import com.example.data.ADMIN_SUPPORT_PHONE
+import com.example.data.AppReleaseConfig
 import com.example.data.CaptainDocSlot
 import com.example.data.CaptainDocsStore
 import com.example.data.CaptainDocsSummary
@@ -370,7 +371,8 @@ fun AccountScreen(
     onRequestPasswordResetCode: (contact: String, onResult: (Result<String>) -> Unit) -> Unit = { _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
     onChangePasswordWithOld: (oldPassword: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
     onResetPasswordWithCode: (code: String, contact: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
-    onSendPasswordResetEmail: (onResult: (Result<String>) -> Unit) -> Unit = { cb -> cb(Result.failure(IllegalStateException("Unavailable"))) }
+    onSendPasswordResetEmail: (onResult: (Result<String>) -> Unit) -> Unit = { cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    releaseConfig: AppReleaseConfig = AppReleaseConfig()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1407,6 +1409,8 @@ fun AccountScreen(
             onResetWithCode = onResetPasswordWithCode,
             onSendResetEmail = onSendPasswordResetEmail
         )
+
+        AppVersionStatusCard(releaseConfig = releaseConfig)
 
         EmberOutlinedButton(
             text = strings.signOut,

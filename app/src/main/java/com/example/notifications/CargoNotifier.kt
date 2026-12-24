@@ -131,6 +131,16 @@ object CargoNotifier {
         postAlert(context, id, title.take(80), body.take(300))
     }
 
+    fun notifyGenericPush(context: Context, title: String, body: String, tagOffset: Int = 0) {
+        val id = 4500 + (tagOffset and 0xFF)
+        postAlert(
+            context = context,
+            notificationId = id,
+            title = title.ifBlank { "Cargo" }.take(80),
+            body = body.take(300)
+        )
+    }
+
     private fun postAlert(context: Context, notificationId: Int, title: String, body: String) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)

@@ -1074,4 +1074,93 @@ test("Seen direct notifications auto-delete safely, broadcasts stay protected, a
   );
 });
 
+test("Users can save own fcmToken and Admin controls /config/release safely", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertSucceeds(
+    riderDb.collection("users").doc(RIDER_UID).set({
+      userId: RIDER_UID,
+      displayName: "Alice",
+      preferredRole: "RIDER",
+      ratingAvg: 5.0,
+      ratingCount: 0,
+      totalTrips: 0,
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Owner can save fcmToken; stranger cannot; overlong token rejected
+  await assertSucceeds(
+    riderDb.collection("users").doc(RIDER_UID).update({
+      fcmToken: "fcm_sample_token_abc123",
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertFails(
+    strangerDb.collection("users").doc(RIDER_UID).update({
+      fcmToken: "hijacked_token",
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertFails(
+    riderDb.collection("users").doc(RIDER_UID).update({
+      fcmToken: "x".repeat(600),
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Non-admin cannot write /config/release
+  await assertFails(
+    riderDb.collection("config").doc("release").set({
+      latestVersionCode: 4,
+      latestVersionName: "1.3",
+      minSupportedVersionCode: 3,
+      updateUrl: "https://play.google.com/store/apps/details?id=com.aistudio.embergo.qwkzmp",
+      maintenanceMode: false,
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Admin write enforces minSupportedVersionCode <= latestVersionCode and https:// URL
+  await assertFails(
+    adminDb.collection("config").doc("release").set({
+      latestVersionCode: 3,
+      latestVersionName: "1.2",
+      minSupportedVersionCode: 5,
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertFails(
+    adminDb.collection("config").doc("release").set({
+      latestVersionCode: 4,
+      latestVersionName: "1.3",
+      minSupportedVersionCode: 3,
+      updateUrl: "http://insecure.example.com/app.apk",
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("config").doc("release").set({
+      latestVersionCode: 4,
+      latestVersionName: "1.3",
+      minSupportedVersionCode: 3,
+      updateUrl: "https://play.google.com/store/apps/details?id=com.aistudio.embergo.qwkzmp",
+      releaseNotes: "Push alerts and smoother offer cards",
+      maintenanceMode: false,
+      maintenanceMessage: "",
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Signed-in users can read /config/release
+  await assertSucceeds(riderDb.collection("config").doc("release").get());
+});
+
+
 

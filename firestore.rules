@@ -88,6 +88,7 @@ service cloud.firestore {
              (!('accountDisabled' in data) || data.accountDisabled is bool) &&
              (!('subscriptionActiveUntilMillis' in data) || (data.subscriptionActiveUntilMillis is int && data.subscriptionActiveUntilMillis >= 0)) &&
              (!('seenNotificationIds' in data) || (data.seenNotificationIds is list && data.seenNotificationIds.size() <= 200)) &&
+             isValidOptionalString(data, 'fcmToken', 512) &&
              isValidTimestampPast(data.createdAt) &&
              isValidTimestampPast(data.updatedAt);
     }
@@ -107,6 +108,17 @@ service cloud.firestore {
              (!('motoMaxFare' in data) || (data.motoMaxFare is number && data.motoMaxFare >= 1 && data.motoMaxFare <= 10000)) &&
              (!('monthlySubscriptionFee' in data) || (data.monthlySubscriptionFee is number && data.monthlySubscriptionFee >= 0 && data.monthlySubscriptionFee <= 10000)) &&
              (!('enforceSubscription' in data) || data.enforceSubscription is bool) &&
+             isValidTimestampPast(data.updatedAt);
+    }
+
+    function isValidReleaseConfig(data) {
+      return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000 &&
+             data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= data.latestVersionCode &&
+             data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 24 &&
+             (!('updateUrl' in data) || (data.updateUrl is string && data.updateUrl.size() <= 400 && (data.updateUrl == '' || data.updateUrl.matches('^https://.*')))) &&
+             isValidOptionalString(data, 'releaseNotes', 400) &&
+             (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+             isValidOptionalString(data, 'maintenanceMessage', 240) &&
              isValidTimestampPast(data.updatedAt);
     }
 
@@ -243,16 +255,21 @@ service cloud.firestore {
              isValidTimestampPast(data.createdAt);
     }
 
-    // --- 0. Global Pricing & Subscription Config (Admin Write, Signed-In Read) ---
+    // --- 0. Global Pricing, Subscription & Release Config (Admin Write, Signed-In Read) ---
     match /config/{configId} {
-      allow get: if isSignedIn() && configId == 'pricing';
+      allow get: if isSignedIn() && configId in ['pricing', 'release'];
       allow list: if isAdmin();
 
-      allow create, update: if isAdmin() &&
-                               configId == 'pricing' &&
-                               incoming().keys().hasAll(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'surgeMultiplier', 'currencyLabel', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'maxFare', 'surgeMultiplier', 'currencyLabel', 'motoBaseFare', 'motoPerKmRate', 'motoPerMinRate', 'motoMinFare', 'motoMaxFare', 'monthlySubscriptionFee', 'enforceSubscription', 'updatedAt']) &&
-                               isValidPricingConfig(incoming());
+      allow create, update: if isAdmin() && (
+                               (configId == 'pricing' &&
+                                incoming().keys().hasAll(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'surgeMultiplier', 'currencyLabel', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'maxFare', 'surgeMultiplier', 'currencyLabel', 'motoBaseFare', 'motoPerKmRate', 'motoPerMinRate', 'motoMinFare', 'motoMaxFare', 'monthlySubscriptionFee', 'enforceSubscription', 'updatedAt']) &&
+                                isValidPricingConfig(incoming())) ||
+                               (configId == 'release' &&
+                                incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'minSupportedVersionCode', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'minSupportedVersionCode', 'updateUrl', 'releaseNotes', 'maintenanceMode', 'maintenanceMessage', 'updatedAt']) &&
+                                isValidReleaseConfig(incoming()))
+                             );
 
       allow delete: if false;
     }
@@ -267,7 +284,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'preferredRole', 'ratingAvg', 'ratingCount', 'totalTrips', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'seenNotificationIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'seenNotificationIds', 'fcmToken', 'createdAt', 'updatedAt']) &&
                        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW']) &&
                        (!('bannedUntilMillis' in incoming()) || incoming().bannedUntilMillis == 0) &&
                        (!('accountDisabled' in incoming()) || incoming().accountDisabled == false) &&
@@ -284,7 +301,7 @@ service cloud.firestore {
                          (request.auth.uid == userId &&
                           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW'] || incoming().verificationStatus == existing().verificationStatus) &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['cancellationCount']) || (incoming().cancellationCount >= 1 && (!('cancellationCount' in existing()) || incoming().cancellationCount == existing().cancellationCount + 1))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'fcmToken', 'updatedAt'])) ||
                          // Admin moderates verification, bans, soft-deletes, or manages subscriptions
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'updatedAt'])) ||

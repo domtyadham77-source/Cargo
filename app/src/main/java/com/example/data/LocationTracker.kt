@@ -60,8 +60,16 @@ class RolePreferences(private val context: Context) {
     private val workPlaceKey = stringPreferencesKey("saved_work_place")
     private val lastRideKey = stringPreferencesKey("last_ride_snapshot")
 
+    private val pendingFcmTokenKey = stringPreferencesKey("pending_fcm_token")
+
     private fun seenAdminNotifsKey(uid: String) =
         stringSetPreferencesKey("seen_admin_notifs_${uid.ifBlank { "anon" }}")
+
+    private fun seenBgEventsKey(uid: String) =
+        stringSetPreferencesKey("seen_bg_events_${uid.ifBlank { "anon" }}")
+
+    private fun bgDriverOnlineKey(uid: String) =
+        stringPreferencesKey("bg_driver_online_${uid.ifBlank { "anon" }}")
 
     fun seenAdminNotificationIdsFlow(uid: String): Flow<Set<String>> =
         context.emberDataStore.data.map { prefs ->
@@ -75,6 +83,43 @@ class RolePreferences(private val context: Context) {
             val key = seenAdminNotifsKey(uid)
             val updated = (prefs[key].orEmpty() + cleanIds).toList().takeLast(200).toSet()
             prefs[key] = updated
+        }
+    }
+
+    fun seenBgEventIdsFlow(uid: String): Flow<Set<String>> =
+        context.emberDataStore.data.map { prefs ->
+            prefs[seenBgEventsKey(uid)].orEmpty()
+        }
+
+    suspend fun markBgEventsSeen(uid: String, ids: Collection<String>) {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        context.emberDataStore.edit { prefs ->
+            val key = seenBgEventsKey(uid)
+            val updated = (prefs[key].orEmpty() + cleanIds).toList().takeLast(200).toSet()
+            prefs[key] = updated
+        }
+    }
+
+    fun bgDriverOnlineFlow(uid: String): Flow<Boolean> =
+        context.emberDataStore.data.map { prefs ->
+            prefs[bgDriverOnlineKey(uid)] == "true"
+        }
+
+    suspend fun saveBgDriverOnline(uid: String, online: Boolean) {
+        context.emberDataStore.edit { prefs ->
+            prefs[bgDriverOnlineKey(uid)] = if (online) "true" else "false"
+        }
+    }
+
+    val pendingFcmTokenFlow: Flow<String> =
+        context.emberDataStore.data.map { prefs -> prefs[pendingFcmTokenKey].orEmpty() }
+
+    suspend fun savePendingFcmToken(token: String) {
+        val clean = token.trim().take(512)
+        if (clean.isBlank()) return
+        context.emberDataStore.edit { prefs ->
+            prefs[pendingFcmTokenKey] = clean
         }
     }
 

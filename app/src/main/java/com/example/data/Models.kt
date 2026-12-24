@@ -119,6 +119,7 @@ data class UserProfile(
     val accountDisabled: Boolean = false,
     val subscriptionActiveUntilMillis: Long = 0L,
     val seenNotificationIds: List<String> = emptyList(),
+    val fcmToken: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -345,5 +346,18 @@ data class PasswordResetRequest(
     val contact: String = "",
     val status: String = "PENDING",
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppReleaseConfig(
+    val latestVersionCode: Long = 3L,
+    val latestVersionName: String = "1.2",
+    val minSupportedVersionCode: Long = 1L,
+    val updateUrl: String = "",
+    val releaseNotes: String = "",
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

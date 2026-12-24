@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActiveDriver
 import com.example.data.AdminNotification
+import com.example.data.AppReleaseConfig
 import com.example.data.AppReview
 import com.example.data.CaptainDocsStore
 import com.example.data.CaptainDocsSummary
@@ -37,6 +38,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.messaging.messaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -295,6 +297,10 @@ class EmberViewModel(
     val pricingConfig: StateFlow<PricingConfig> = repository.observePricingConfig()
         .catch { emit(PricingConfig()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PricingConfig())
+
+    val appReleaseConfig: StateFlow<AppReleaseConfig> = repository.observeAppReleaseConfig()
+        .catch { emit(AppReleaseConfig()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppReleaseConfig())
 
     val adminUsers: StateFlow<List<UserProfile>> =
         if (isAdmin) {
@@ -723,6 +729,7 @@ class EmberViewModel(
                     rolePreferences.saveRole(targetRole)
                 }
             }
+            syncFcmToken()
         }
         viewModelScope.launch {
             pricingConfig.collect { cfg ->
@@ -1511,6 +1518,7 @@ class EmberViewModel(
         }
         _driverOnline.value = online
         viewModelScope.launch {
+            rolePreferences.saveBgDriverOnline(currentUserId, online)
             val res = repository.publishDriverBeacon(online, currentLocation.value, 0.0, currentProfileOrDefault())
             res.onSuccess {
                 val msg = if (online) "You're online — listening to sector ${currentGeohashCell.value}" else "You're now offline."
@@ -1686,6 +1694,34 @@ class EmberViewModel(
                 _events.tryEmit("Live pricing & subscription saved (${config.currencyLabel}).")
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not update live pricing."))
+            }
+        }
+    }
+
+    fun saveAdminReleaseConfig(config: AppReleaseConfig) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveAppReleaseConfig(config)
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") "تم حفظ إعدادات التحديث والإصدار (${config.latestVersionName}) ✓"
+                    else "Release & update settings saved (v${config.latestVersionName}) ✓"
+                )
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not save release settings."))
+            }
+        }
+    }
+
+    private fun syncFcmToken() {
+        viewModelScope.launch {
+            val liveToken = runCatching { Firebase.messaging.token.await() }.getOrNull().orEmpty().trim()
+            val tokenToSave = liveToken.ifBlank { rolePreferences.pendingFcmTokenFlow.firstOrNull().orEmpty().trim() }
+            if (tokenToSave.isNotBlank()) {
+                rolePreferences.savePendingFcmToken(tokenToSave)
+                repository.updateFcmToken(tokenToSave)
             }
         }
     }
@@ -2015,6 +2051,7 @@ class EmberViewModel(
 
     suspend fun cleanupBeforeSignOut() {
         gpsJob?.cancel()
+        rolePreferences.saveBgDriverOnline(currentUserId, false)
         if (_driverOnline.value) {
             _driverOnline.value = false
             repository.publishDriverBeacon(false, currentLocation.value, 0.0, currentProfileOrDefault())

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AdminNotification
+import com.example.data.AppReleaseConfig
 import com.example.data.AppReview
 import com.example.data.PasswordResetRequest
 import com.example.data.PricingConfig
@@ -112,6 +113,7 @@ private enum class AdminSection {
     RIDES,
     RECOVERY,
     ALERTS,
+    RELEASES,
     REVIEWS
 }
 
@@ -131,6 +133,8 @@ fun AdminDashboardScreen(
     recoveryCodes: List<RecoveryCode> = emptyList(),
     passwordResetRequests: List<PasswordResetRequest> = emptyList(),
     sentNotifications: List<AdminNotification> = emptyList(),
+    releaseConfig: AppReleaseConfig = AppReleaseConfig(),
+    fcmTokenSynced: Boolean = false,
     isBusy: Boolean,
     onSavePricing: (PricingConfig) -> Unit,
     onUpdateVerification: (userId: String, status: String) -> Unit,
@@ -141,6 +145,7 @@ fun AdminDashboardScreen(
     onRevokeSubscription: (userId: String) -> Unit = {},
     onSendNotification: (targetUserId: String, targetName: String, title: String, body: String) -> Unit = { _, _, _, _ -> },
     onDeleteNotification: (notifId: String) -> Unit = {},
+    onSaveReleaseConfig: (AppReleaseConfig) -> Unit = {},
     onGenerateRecoveryCode: (targetContact: String, targetUserId: String, ttlMinutes: Int, fulfillRequestId: String) -> Unit = { _, _, _, _ -> },
     onRevokeRecoveryCode: (code: String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -244,6 +249,7 @@ fun AdminDashboardScreen(
                         if (pendingResetCount > 0) "$base ($pendingResetCount)" else base
                     }
                     AdminSection.ALERTS -> if (isAr) "الإشعارات" else "Alerts"
+                    AdminSection.RELEASES -> if (isAr) "التحديثات" else "Updates"
                     AdminSection.REVIEWS -> if (isAr) "تقييمات العملاء" else "Reviews"
                 }
                 Surface(
@@ -310,6 +316,13 @@ fun AdminDashboardScreen(
                 isBusy = isBusy,
                 onSendNotification = onSendNotification,
                 onDeleteNotification = onDeleteNotification,
+                modifier = Modifier.weight(1f)
+            )
+            AdminSection.RELEASES -> AdminReleasesSection(
+                config = releaseConfig,
+                fcmTokenSynced = fcmTokenSynced,
+                isBusy = isBusy,
+                onSaveReleaseConfig = onSaveReleaseConfig,
                 modifier = Modifier.weight(1f)
             )
             AdminSection.REVIEWS -> AdminReviewsSection(

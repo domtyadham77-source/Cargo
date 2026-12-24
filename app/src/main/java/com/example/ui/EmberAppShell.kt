@@ -78,6 +78,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +96,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.RideStatus
@@ -102,6 +106,7 @@ import com.example.data.UiState
 import com.example.data.UserRole
 import com.example.data.signOutUser
 import com.example.geo.LatLng
+import com.example.notifications.CargoBackgroundSyncWorker
 import com.example.notifications.CargoNotifier
 import com.example.service.TripTrackingService
 import com.example.ui.components.LiveOsmMap
@@ -114,6 +119,7 @@ import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.ChatBottomSheet
 import com.example.ui.screens.DriverFlowSheet
+import com.example.ui.screens.ReleaseUpdateAndMaintenanceGate
 import com.example.ui.screens.RiderFloatingOffersStack
 import com.example.ui.screens.RiderFlowSheet
 import com.example.ui.screens.TripsHistoryScreen
@@ -173,6 +179,7 @@ fun EmberAppShell(
     val geohashCell by viewModel.currentGeohashCell.collectAsStateWithLifecycle()
     val captainDocs by viewModel.captainDocs.collectAsStateWithLifecycle()
     val pricingConfig by viewModel.pricingConfig.collectAsStateWithLifecycle()
+    val appReleaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsers.collectAsStateWithLifecycle()
     val adminRides by viewModel.adminRides.collectAsStateWithLifecycle()
     val adminReviews by viewModel.adminReviews.collectAsStateWithLifecycle()
@@ -249,6 +256,7 @@ fun EmberAppShell(
 
     LaunchedEffect(Unit) {
         CargoNotifier.ensureChannels(context)
+        CargoBackgroundSyncWorker.schedulePeriodic(context)
         hasNotificationPermission = CargoNotifier.hasNotificationPermission(context)
         val alreadyGranted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -271,6 +279,17 @@ fun EmberAppShell(
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                CargoBackgroundSyncWorker.runOnceNow(context, delaySeconds = 10L)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Manage Play-compliant Location Foreground Service for background GPS tracking
@@ -1159,8 +1178,10 @@ fun EmberAppShell(
                         onChangePasswordWithOld = viewModel::changePasswordWithOldPassword,
                         onResetPasswordWithCode = viewModel::resetPasswordWithAdminCode,
                         onSendPasswordResetEmail = viewModel::sendPasswordResetEmailLink,
+                        releaseConfig = appReleaseConfig,
                         onSignOut = {
                             TripTrackingService.stop(context)
+                            CargoBackgroundSyncWorker.cancel(context)
                             signOutUser(
                                 credentialManager = credentialManager,
                                 scope = scope,
@@ -1179,6 +1200,8 @@ fun EmberAppShell(
                             recoveryCodes = adminRecoveryCodes,
                             passwordResetRequests = adminPasswordResetRequests,
                             sentNotifications = adminSentNotifications,
+                            releaseConfig = appReleaseConfig,
+                            fcmTokenSynced = profile.fcmToken.isNotBlank(),
                             isBusy = isBusy,
                             onSavePricing = viewModel::saveAdminPricing,
                             onUpdateVerification = viewModel::setCaptainVerification,
@@ -1189,6 +1212,7 @@ fun EmberAppShell(
                             onRevokeSubscription = viewModel::revokeCaptainSubscription,
                             onSendNotification = viewModel::sendAdminNotification,
                             onDeleteNotification = viewModel::deleteAdminNotification,
+                            onSaveReleaseConfig = viewModel::saveAdminReleaseConfig,
                             onGenerateRecoveryCode = viewModel::generateRecoveryCode,
                             onRevokeRecoveryCode = viewModel::revokeRecoveryCode,
                             modifier = Modifier.statusBarsPadding()
@@ -1422,6 +1446,11 @@ fun EmberAppShell(
             }
         )
     }
+
+    ReleaseUpdateAndMaintenanceGate(
+        releaseConfig = appReleaseConfig,
+        isAdmin = viewModel.isAdmin
+    )
 }
 
 private fun isDeviceLocationEnabled(context: Context): Boolean {

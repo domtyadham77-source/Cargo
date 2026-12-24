@@ -1614,5 +1614,141 @@ class EmberRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    // --- FCM Token & Background Worker Fetch Helpers ---
+
+    suspend fun updateFcmToken(token: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val clean = token.trim().take(512)
+        if (clean.isBlank()) return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) return Result.success(Unit)
+            if (snap.getString("fcmToken") == clean) return Result.success(Unit)
+            docRef.update(
+                mapOf(
+                    "fcmToken" to clean,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchProfileOnce(uid: String): UserProfile? = runCatching {
+        if (uid.isBlank()) return@runCatching null
+        db.collection("users").document(uid).get().await()
+            .takeIf { it.exists() }
+            ?.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    }.getOrNull()
+
+    suspend fun fetchAdminNotificationsOnce(uid: String): List<AdminNotification> = runCatching {
+        if (uid.isBlank()) return@runCatching emptyList()
+        db.collection("admin_notifications")
+            .whereIn("targetUserId", listOf("ALL", uid))
+            .get()
+            .await()
+            .toObjects(AdminNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }.getOrDefault(emptyList())
+
+    suspend fun fetchActiveRiderRideOnce(uid: String): Ride? = runCatching {
+        if (uid.isBlank()) return@runCatching null
+        db.collection("rides")
+            .whereEqualTo("riderId", uid)
+            .get()
+            .await()
+            .toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .filter { it.statusEnum.isActiveForRider }
+            .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+    }.getOrNull()
+
+    suspend fun fetchPendingOffersOnce(rideId: String): List<RideOffer> = runCatching {
+        if (rideId.isBlank()) return@runCatching emptyList()
+        val now = System.currentTimeMillis()
+        db.collection("rides").document(rideId).collection("offers")
+            .get()
+            .await()
+            .toObjects(RideOffer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .filter {
+                it.statusEnum == OfferStatus.PENDING &&
+                    (it.expiresAtMillis <= 0L || it.expiresAtMillis > now)
+            }
+    }.getOrDefault(emptyList())
+
+    suspend fun fetchActiveDriverRideOnce(uid: String): Ride? = runCatching {
+        if (uid.isBlank()) return@runCatching null
+        db.collection("rides")
+            .whereEqualTo("driverId", uid)
+            .get()
+            .await()
+            .toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .filter { it.statusEnum.isActiveForDriver }
+            .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+    }.getOrNull()
+
+    suspend fun fetchOpenRidesOnce(): List<Ride> = runCatching {
+        db.collection("rides")
+            .whereEqualTo("status", RideStatus.OPEN.name)
+            .get()
+            .await()
+            .toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }.getOrDefault(emptyList())
+
+    // --- App Release & Update Control ---
+
+    fun observeAppReleaseConfig(): Flow<AppReleaseConfig> = flow {
+        val uid = auth.currentUser?.uid.orEmpty()
+        val path = "config/release"
+        emitAll(
+            db.collection("config").document("release")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) AppReleaseConfig()
+                    else snap.toObject(AppReleaseConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: AppReleaseConfig()
+                }
+                .guardFirestoreFlow(uid, OperationType.GET, path)
+        )
+    }
+
+    suspend fun saveAppReleaseConfig(config: AppReleaseConfig): Result<Unit> {
+        val path = "config/release"
+        val latestCode = config.latestVersionCode.coerceIn(1L, 100_000L)
+        val minCode = config.minSupportedVersionCode.coerceIn(1L, latestCode)
+        val cleanName = config.latestVersionName.trim().take(24).ifBlank { "1.2" }
+        val cleanUrl = config.updateUrl.trim().take(400)
+        if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
+            return Result.failure(IllegalArgumentException("Update URL must start with https:// or be empty."))
+        }
+        return try {
+            val payload = mapOf(
+                "latestVersionCode" to latestCode,
+                "latestVersionName" to cleanName,
+                "minSupportedVersionCode" to minCode,
+                "updateUrl" to cleanUrl,
+                "releaseNotes" to config.releaseNotes.trim().take(400),
+                "maintenanceMode" to config.maintenanceMode,
+                "maintenanceMessage" to config.maintenanceMessage.trim().take(240),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("config").document("release").set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
 }
+
 
