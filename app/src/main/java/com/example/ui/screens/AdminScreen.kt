@@ -10,13 +10,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -194,11 +202,18 @@ fun AdminDashboardScreen(
             ModalDrawerSheet(
                 drawerContainerColor = CoalSurface,
                 drawerContentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.width(300.dp)
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 300.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Start
+                            )
+                        )
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -310,10 +325,18 @@ fun AdminDashboardScreen(
         },
         modifier = modifier
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CoalVoid),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CoalVoid)
+                .widthIn(max = 760.dp)
+                .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -327,23 +350,36 @@ fun AdminDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(
+                    Surface(
                         onClick = { scope.launch { drawerState.open() } },
+                        shape = RoundedCornerShape(14.dp),
+                        color = CoalCard,
+                        border = BorderStroke(1.2.dp, EmberOrange.copy(alpha = 0.7f)),
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CoalCard)
+                            .heightIn(min = 48.dp)
                             .testTag("admin_burger_menu_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Menu,
-                            contentDescription = if (isAr) "قائمة الأدمن" else "Admin menu",
-                            tint = EmberOrangeGlow,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = if (isAr) "قائمة الأدمن" else "Admin menu",
+                                tint = EmberOrangeGlow,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (isAr) "القائمة" else "Menu",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmberOrangeGlow,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = sectionTitle(activeSection),
                             style = MaterialTheme.typography.titleLarge,
@@ -353,7 +389,7 @@ fun AdminDashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isAr) "اضغط ☰ للتبديل بين كل صلاحيات الأدمن" else "Tap ☰ for all Admin controls",
+                            text = if (isAr) "اضغط القائمة للتنقل بين صلاحيات الأدمن" else "Tap Menu for all Admin sections",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -361,6 +397,7 @@ fun AdminDashboardScreen(
                         )
                     }
                 }
+                Spacer(Modifier.width(6.dp))
                 StatusPill(
                     text = strings.ownerBadge,
                     containerColor = SignalGreenContainer,
@@ -442,6 +479,7 @@ fun AdminDashboardScreen(
                 )
             }
         }
+        }
     }
 }
 
@@ -466,13 +504,15 @@ private fun AdminKpiCard(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
                 color = accent,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

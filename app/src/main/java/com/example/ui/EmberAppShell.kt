@@ -26,16 +26,26 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.History
@@ -144,7 +154,8 @@ import kotlinx.coroutines.delay
 fun EmberAppShell(
     viewModel: EmberViewModel,
     userEmail: String,
-    onToggleLanguage: () -> Unit = {}
+    onToggleLanguage: () -> Unit = {},
+    onInitialProfileSettled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -232,6 +243,12 @@ fun EmberAppShell(
 
     LaunchedEffect(appLanguage.code) {
         viewModel.syncLanguageCode(appLanguage.code)
+    }
+
+    LaunchedEffect(isProfileLoading) {
+        if (!isProfileLoading) {
+            onInitialProfileSettled()
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -566,13 +583,29 @@ fun EmberAppShell(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(CoalVoid)) {
-        val isExpanded = maxWidth >= 700.dp
+        val isLandscape = maxWidth > maxHeight
+        val isShortLandscape = isLandscape && maxHeight < 520.dp
+        val isExpanded = (maxWidth >= 700.dp && maxHeight >= 480.dp) || (isLandscape && maxWidth >= 540.dp)
+        val isTabletExpanded = maxWidth >= 840.dp && maxHeight >= 520.dp
+        val sideSheetWidth = if (isTabletExpanded) {
+            400.dp
+        } else {
+            (maxWidth * 0.43f).coerceIn(248.dp, 380.dp)
+        }
+        val portraitMinSheetHeight = (maxHeight * 0.36f).coerceIn(150.dp, 240.dp)
 
         Scaffold(
             containerColor = CoalVoid,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (!isExpanded) {
-                    NavigationBar(containerColor = CoalSurface, tonalElevation = 0.dp) {
+                    NavigationBar(
+                        containerColor = CoalSurface,
+                        tonalElevation = 0.dp,
+                        windowInsets = WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                        )
+                    ) {
                         visibleTabs.forEach { tab ->
                             val selected = selectedTab == tab
                             NavigationBarItem(
@@ -584,7 +617,14 @@ fun EmberAppShell(
                                         contentDescription = tabLabel(tab, strings)
                                     )
                                 },
-                                label = { Text(tabLabel(tab, strings), style = MaterialTheme.typography.labelSmall) },
+                                label = {
+                                    Text(
+                                        text = tabLabel(tab, strings),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = EmberOrangeGlow,
                                     selectedTextColor = EmberOrangeGlow,
@@ -605,22 +645,40 @@ fun EmberAppShell(
                     .padding(innerPadding)
             ) {
                 if (isExpanded) {
-                    NavigationRail(containerColor = CoalSurface) {
-                        visibleTabs.forEach { tab ->
-                            val selected = selectedTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = {
-                                    Icon(tabIcon(tab, selected), contentDescription = tabLabel(tab, strings))
-                                },
-                                label = { Text(tabLabel(tab, strings)) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = EmberOrangeGlow,
-                                    selectedTextColor = EmberOrangeGlow,
-                                    indicatorColor = EmberOrangeContainer
+                    NavigationRail(
+                        containerColor = CoalSurface,
+                        windowInsets = WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Vertical + WindowInsetsSides.Start
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            visibleTabs.forEach { tab ->
+                                val selected = selectedTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(tab) },
+                                    icon = {
+                                        Icon(tabIcon(tab, selected), contentDescription = tabLabel(tab, strings))
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tabLabel(tab, strings),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = EmberOrangeGlow,
+                                        selectedTextColor = EmberOrangeGlow,
+                                        indicatorColor = EmberOrangeContainer
+                                    ),
+                                    modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -655,8 +713,9 @@ fun EmberAppShell(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .statusBarsPadding()
+                                        .displayCutoutPadding()
                                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 4.dp else 6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -798,7 +857,7 @@ fun EmberAppShell(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .padding(start = 28.dp)
-                                                            .size(width = 999.dp, height = 1.dp)
+                                                            .height(1.dp)
                                                             .background(CoalBorder)
                                                     )
                                                     Row(
@@ -1040,12 +1099,21 @@ fun EmberAppShell(
                         }
 
                         val sheetContent: @Composable (Modifier) -> Unit = { sheetMod ->
+                            val sheetInsetMod = if (isExpanded) {
+                                Modifier.windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(
+                                        WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom
+                                    )
+                                )
+                            } else {
+                                Modifier
+                            }
                             Surface(
                                 shape = if (isExpanded) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                                 color = CoalSurface,
                                 border = BorderStroke(1.dp, CoalBorder),
                                 shadowElevation = 12.dp,
-                                modifier = sheetMod
+                                modifier = sheetMod.then(sheetInsetMod)
                             ) {
                                 if (role == UserRole.RIDER) {
                                     RiderFlowSheet(
@@ -1151,8 +1219,8 @@ fun EmberAppShell(
 
                         if (isExpanded) {
                             Row(modifier = Modifier.fillMaxSize()) {
-                                mapContent(Modifier.weight(1.15f).fillMaxHeight())
-                                sheetContent(Modifier.width(400.dp).fillMaxHeight())
+                                mapContent(Modifier.weight(1f).fillMaxHeight())
+                                sheetContent(Modifier.width(sideSheetWidth).fillMaxHeight())
                             }
                         } else {
                             val hasFloatingOffers = role == UserRole.RIDER &&
@@ -1168,7 +1236,7 @@ fun EmberAppShell(
                                     Modifier
                                         .weight(if (hasFloatingOffers) 0.32f else 0.44f)
                                         .fillMaxWidth()
-                                        .heightIn(min = if (hasFloatingOffers) 170.dp else 240.dp)
+                                        .heightIn(min = if (hasFloatingOffers) 150.dp else portraitMinSheetHeight)
                                 )
                             }
                         }
@@ -1177,7 +1245,15 @@ fun EmberAppShell(
                     AppTab.TRIPS -> TripsHistoryScreen(
                         history = history,
                         onDeleteTrip = viewModel::deleteTripFromHistory,
-                        modifier = Modifier.statusBarsPadding()
+                        modifier = Modifier.windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                if (isExpanded) {
+                                    WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom
+                                } else {
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                }
+                            )
+                        )
                     )
 
                     AppTab.ACCOUNT -> AccountScreen(
@@ -1237,7 +1313,15 @@ fun EmberAppShell(
                                 beforeSignOut = { viewModel.cleanupBeforeSignOut() }
                             )
                         },
-                        modifier = Modifier.statusBarsPadding()
+                        modifier = Modifier.windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                if (isExpanded) {
+                                    WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom
+                                } else {
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                }
+                            )
+                        )
                     )
 
                     AppTab.ADMIN -> if (viewModel.isAdmin) {
@@ -1267,7 +1351,15 @@ fun EmberAppShell(
                             onSaveReleaseConfig = viewModel::saveAdminReleaseConfig,
                             onGenerateRecoveryCode = viewModel::generateRecoveryCode,
                             onRevokeRecoveryCode = viewModel::revokeRecoveryCode,
-                            modifier = Modifier.statusBarsPadding()
+                            modifier = Modifier.windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    if (isExpanded) {
+                                        WindowInsetsSides.End + WindowInsetsSides.Bottom
+                                    } else {
+                                        WindowInsetsSides.Horizontal
+                                    }
+                                )
+                            )
                         )
                     }
                 }
@@ -1300,6 +1392,7 @@ fun EmberAppShell(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             if (alertText != null) {
@@ -1320,6 +1413,7 @@ fun EmberAppShell(
                     ),
                     shadowElevation = 10.dp,
                     modifier = Modifier
+                        .widthIn(max = 560.dp)
                         .fillMaxWidth()
                         .clickable { topAlertMessage = null }
                         .testTag("top_alert_banner")

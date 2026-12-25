@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -102,6 +103,7 @@ fun ChatBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .imePadding()
         ) {
             // Header
@@ -137,7 +139,8 @@ fun ChatBottomSheet(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp)
+                    .weight(1f, fill = false)
+                    .heightIn(min = 140.dp, max = 340.dp)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

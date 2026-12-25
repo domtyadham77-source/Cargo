@@ -1,5 +1,6 @@
 package com.example
 
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -12,14 +13,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WifiOff
@@ -40,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -69,8 +74,11 @@ import com.example.ui.theme.SignalRedContainer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val SplashWindowBg = Color(0xFF08090C)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,8 +86,8 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        window.setBackgroundDrawable(ColorDrawable(0xFF08090C.toInt()))
         super.onCreate(savedInstanceState)
-        ServiceArea.loadBuildings(this)
         setContent {
             EmberGoTheme {
                 EmberRootContent()
@@ -93,7 +101,26 @@ private fun EmberRootContent() {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val rolePreferences = remember { RolePreferences(context) }
-    val appLanguage by rolePreferences.languageFlow.collectAsState(initial = AppLanguage.EN)
+
+    var appLanguage by remember { mutableStateOf(AppLanguage.EN) }
+    var prefsReady by remember { mutableStateOf(false) }
+    var buildingsReady by remember { mutableStateOf(false) }
+    var settledProfileUid by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(rolePreferences) {
+        rolePreferences.languageFlow.collect { lang ->
+            appLanguage = lang
+            prefsReady = true
+        }
+    }
+
+    LaunchedEffect(context) {
+        withContext(Dispatchers.IO) {
+            ServiceArea.loadBuildings(context)
+        }
+        buildingsReady = true
+    }
+
     val onToggleLanguage: () -> Unit = {
         scope.launch { rolePreferences.saveLanguage(appLanguage.toggled) }
     }
@@ -108,25 +135,36 @@ private fun EmberRootContent() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    var showSplash by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        delay(2500L)
-        showSplash = false
-    }
-
     val networkMonitor = remember(context) { NetworkMonitor(context) }
     DisposableEffect(networkMonitor) {
         onDispose { networkMonitor.unregister() }
     }
     val isOnline by networkMonitor.isOnlineFlow.collectAsState()
 
+    var splashAnimationDone by remember { mutableStateOf(false) }
+    var splashDismissed by remember { mutableStateOf(false) }
+
+    val user = currentUser
+    val appReady = buildingsReady && prefsReady && (
+        user == null || settledProfileUid == user.uid || !isOnline
+        )
+
+    LaunchedEffect(splashAnimationDone, appReady) {
+        if (splashAnimationDone && appReady) {
+            splashDismissed = true
+        }
+    }
+
     CompositionLocalProvider(
         LocalLayoutDirection provides if (appLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalAppLanguage provides appLanguage,
         LocalAppStrings provides appLanguage.strings()
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            val user = currentUser
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SplashWindowBg)
+        ) {
             if (user == null) {
                 AuthScreen(
                     onAuthSuccess = { currentUser = Firebase.auth.currentUser },
@@ -157,18 +195,20 @@ private fun EmberRootContent() {
                     EmberAppShell(
                         viewModel = vm,
                         userEmail = user.email.orEmpty(),
-                        onToggleLanguage = onToggleLanguage
+                        onToggleLanguage = onToggleLanguage,
+                        onInitialProfileSettled = { settledProfileUid = uid }
                     )
                 }
             }
 
             AnimatedVisibility(
-                visible = !isOnline && !showSplash,
+                visible = !isOnline && splashDismissed,
                 enter = slideInVertically { -it } + fadeIn(),
                 exit = slideOutVertically { -it } + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Surface(
@@ -177,6 +217,7 @@ private fun EmberRootContent() {
                     border = BorderStroke(1.5.dp, SignalRed),
                     shadowElevation = 10.dp,
                     modifier = Modifier
+                        .widthIn(max = 560.dp)
                         .fillMaxWidth()
                         .testTag("offline_network_banner")
                 ) {
@@ -207,10 +248,12 @@ private fun EmberRootContent() {
             }
 
             AnimatedVisibility(
-                visible = showSplash,
-                exit = fadeOut(animationSpec = tween(durationMillis = 300))
+                visible = !splashDismissed,
+                exit = fadeOut(animationSpec = tween(durationMillis = 400))
             ) {
-                CargoSplashOverlay()
+                CargoSplashOverlay(
+                    onAnimationComplete = { splashAnimationDone = true }
+                )
             }
         }
     }

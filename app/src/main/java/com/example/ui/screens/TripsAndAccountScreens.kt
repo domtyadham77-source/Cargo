@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -135,10 +136,16 @@ fun TripsHistoryScreen(
     val strings = LocalAppStrings.current
     val isAr = LocalAppLanguage.current.isRtl
     var pendingDelete by remember { mutableStateOf<Pair<Ride, UserRole>?>(null) }
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CoalVoid)
+            .background(CoalVoid),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 640.dp)
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Text(
@@ -277,6 +284,7 @@ fun TripsHistoryScreen(
             }
         }
     }
+    }
 
     val confirmTarget = pendingDelete
     if (confirmTarget != null) {
@@ -411,10 +419,16 @@ fun AccountScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CoalVoid)
+            .background(CoalVoid),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 640.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1322,7 +1336,10 @@ fun AccountScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.VerifiedUser,
                                 contentDescription = strings.captainDocsCardTitle,
@@ -1333,9 +1350,12 @@ fun AccountScreen(
                             Text(
                                 text = strings.captainDocsCardTitle,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         StatusPill(
                             text = statusPair.first,
                             containerColor = statusPair.second,
@@ -1421,6 +1441,7 @@ fun AccountScreen(
         )
 
         Spacer(Modifier.height(12.dp))
+    }
     }
 
     if (editingSavedPlace != null) {
