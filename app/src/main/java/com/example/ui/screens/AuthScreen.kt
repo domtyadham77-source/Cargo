@@ -127,7 +127,8 @@ private enum class LoginMethod { MOBILE, EMAIL }
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
-    onToggleLanguage: () -> Unit = {}
+    onToggleLanguage: () -> Unit = {},
+    isOnline: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,6 +156,8 @@ fun AuthScreen(
     var regEmail by remember { mutableStateOf("") }
     var regPassword by remember { mutableStateOf("") }
     var regPasswordVisible by remember { mutableStateOf(false) }
+    var regConfirmPassword by remember { mutableStateOf("") }
+    var regConfirmPasswordVisible by remember { mutableStateOf(false) }
 
     // Captain-only Vehicle fields & 5 Document Uploads
     var vehicleType by remember { mutableStateOf(VehicleType.CAR) }
@@ -200,6 +203,17 @@ fun AuthScreen(
             onUnauthenticated = {},
             scope = scope
         )
+    }
+
+    LaunchedEffect(isOnline) {
+        if (!isOnline && isGoogleLoading) {
+            isGoogleLoading = false
+            errorMessage = if (appLanguage.isRtl) {
+                "النت قطع! تم إيقاف التسجيل عشان ما يحصلش تحميل."
+            } else {
+                "Connection lost — sign-in stopped."
+            }
+        }
     }
 
     fun persistDraftIfPresent() {
@@ -605,6 +619,15 @@ fun AuthScreen(
                                 testTag = "reg_password_input"
                             )
 
+                            EmberPasswordField(
+                                value = regConfirmPassword,
+                                onValueChange = { regConfirmPassword = it.take(64) },
+                                label = if (appLanguage.isRtl) "تأكيد كلمة المرور" else "Confirm Password",
+                                visible = regConfirmPasswordVisible,
+                                onToggleVisible = { regConfirmPasswordVisible = !regConfirmPasswordVisible },
+                                testTag = "reg_confirm_password_input"
+                            )
+
                             Text(
                                 text = strings.passwordHint,
                                 style = MaterialTheme.typography.labelSmall,
@@ -750,7 +773,17 @@ fun AuthScreen(
                                         !android.util.Patterns.EMAIL_ADDRESS.matcher(regEmail.trim()).matches() ->
                                             errorMessage = "Enter a valid email address."
                                         regPassword.length < 6 ->
-                                            errorMessage = "Password must be at least 6 characters."
+                                            errorMessage = if (appLanguage.isRtl) {
+                                                "كلمة المرور لازم تكون 6 أحرف على الأقل."
+                                            } else {
+                                                "Password must be at least 6 characters."
+                                            }
+                                        regConfirmPassword != regPassword ->
+                                            errorMessage = if (appLanguage.isRtl) {
+                                                "كلمتا المرور غير متطابقتين."
+                                            } else {
+                                                "Passwords do not match."
+                                            }
                                         captainForm && vehicleMakeModel.trim().length < 3 ->
                                             errorMessage = "Enter your car make & model."
                                         captainForm && vehicleColor.trim().length < 2 ->
@@ -859,6 +892,14 @@ fun AuthScreen(
                             testTag = "google_sign_in_button",
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
+                                if (!isOnline) {
+                                    errorMessage = if (appLanguage.isRtl) {
+                                        "النت مقطوع — اتأكد من الاتصال قبل تسجيل الدخول."
+                                    } else {
+                                        "Internet disconnected — reconnect before signing in."
+                                    }
+                                    return@EmberOutlinedButton
+                                }
                                 errorMessage = null
                                 persistDraftIfPresent()
                                 isGoogleLoading = true

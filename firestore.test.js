@@ -1162,5 +1162,62 @@ test("Users can save own fcmToken and Admin controls /config/release safely", as
   await assertSucceeds(riderDb.collection("config").doc("release").get());
 });
 
+test("Users can sync own email; Admin can reduce subscriptions and toggle per-Captain subscriptionExempt", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const captainDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
 
+  await assertSucceeds(
+    captainDb.collection("users").doc(DRIVER_UID).set({
+      userId: DRIVER_UID,
+      displayName: "Captain Kareem",
+      email: "kareem@example.com",
+      preferredRole: "DRIVER",
+      ratingAvg: 5.0,
+      ratingCount: 0,
+      totalTrips: 0,
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
 
+  // Non-admin cannot toggle subscriptionExempt on self or others
+  await assertFails(
+    captainDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionExempt: true,
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertFails(
+    strangerDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionExempt: true,
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Admin grants 30 days, reduces to 23 days, and toggles subscriptionExempt
+  const dayMs = 24 * 3600 * 1000;
+  const monthUntil = Date.now() + 30 * dayMs;
+  await assertSucceeds(
+    adminDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionActiveUntilMillis: monthUntil,
+      updatedAt: pastDate(8),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionActiveUntilMillis: monthUntil - 7 * dayMs,
+      subscriptionExempt: true,
+      updatedAt: pastDate(5),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(DRIVER_UID).update({
+      subscriptionExempt: false,
+      updatedAt: pastDate(2),
+    })
+  );
+});

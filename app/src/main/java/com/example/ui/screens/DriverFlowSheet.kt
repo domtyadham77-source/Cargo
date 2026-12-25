@@ -138,7 +138,7 @@ fun DriverFlowSheet(
         profile.isCurrentlyBanned -> if (isAr) "حسابك محظور مؤقتاً — راجع الإدارة." else "Your account is temporarily suspended."
         !profile.isVerifiedCaptain -> if (isAr) "حسابك قيد مراجعة الإدارة — بعد التأكد من بياناتك والبطاقة هتقدر تشتغل فوراً."
         else "Pending Admin approval — once your ID and details are verified, you can go online."
-        enforceSubscription && !profile.hasActiveSubscription ->
+        enforceSubscription && !profile.subscriptionExempt && !profile.hasActiveSubscription ->
             if (isAr) "مطلوب تفعيل الاشتراك الشهري (${"%.0f".format(monthlySubscriptionFee)} $currencyLabel) من الإدارة."
             else "Monthly subscription (${"%.0f".format(monthlySubscriptionFee)} $currencyLabel) required. Contact Admin."
         else -> null

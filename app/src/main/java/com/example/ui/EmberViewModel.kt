@@ -6,12 +6,15 @@ import com.example.data.ActiveDriver
 import com.example.data.AdminNotification
 import com.example.data.AppReleaseConfig
 import com.example.data.AppReview
+import com.example.data.BackgroundTaskQueue
 import com.example.data.CaptainDocsStore
 import com.example.data.CaptainDocsSummary
 import com.example.data.ChatMessage
 import com.example.data.EmberRepository
+import com.example.data.GpsPublishPolicy
 import com.example.data.LastRideSnapshot
 import com.example.data.LocationTracker
+import com.example.data.NetworkMonitor
 import com.example.data.OfferSortMode
 import com.example.data.OfferStatus
 import com.example.data.PasswordResetRequest
@@ -41,6 +44,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.messaging.messaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +64,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.util.Calendar
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -209,7 +214,8 @@ class EmberViewModel(
     private val repository: EmberRepository,
     private val locationTracker: LocationTracker,
     private val rolePreferences: RolePreferences,
-    val captainDocsStore: CaptainDocsStore
+    val captainDocsStore: CaptainDocsStore,
+    private val networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
     val isAdmin: Boolean = isAdminEmail(userEmail)
@@ -278,6 +284,9 @@ class EmberViewModel(
 
     private val _mapPickTarget = MutableStateFlow(MapPickTarget.NONE)
     val mapPickTarget: StateFlow<MapPickTarget> = _mapPickTarget.asStateFlow()
+
+    private val _pendingQuickMapTap = MutableStateFlow<LatLng?>(null)
+    val pendingQuickMapTap: StateFlow<LatLng?> = _pendingQuickMapTap.asStateFlow()
 
     private val _useDarkMapTiles = MutableStateFlow(true)
     val useDarkMapTiles: StateFlow<Boolean> = _useDarkMapTiles.asStateFlow()
@@ -394,10 +403,15 @@ class EmberViewModel(
             MutableStateFlow(emptyList())
         }
 
+    private class OfflineAbortCancellation : CancellationException("Internet disconnected")
+
     private var gpsJob: Job? = null
     private var mainRouteJob: Job? = null
     private var approachRouteJob: Job? = null
     private var searchJob: Job? = null
+    private var activeMutationJob: Job? = null
+    private var chatSendJob: Job? = null
+    private val postTripQueue = BackgroundTaskQueue()
     private var hasReceivedFirstRealGps = false
     private var hasAutoSetPickupFromGps = false
     private var hasWarnedOutsideGps = false
@@ -664,7 +678,88 @@ class EmberViewModel(
         GeoHash.encode(it.lat, it.lng, precision = 6)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), GeoHash.encode(GeoHash.DEFAULT_CITY_CENTER.lat, GeoHash.DEFAULT_CITY_CENTER.lng, 6))
 
+    private fun offlineBlockedMessage(): String =
+        if (lastLanguageCode == "ar") {
+            "النت مقطوع — اتأكد من الاتصال قبل ما تنفذ الطلب."
+        } else {
+            "Internet disconnected — reconnect before sending your request."
+        }
+
+    private fun offlineAbortedMessage(): String =
+        if (lastLanguageCode == "ar") {
+            "النت قطع! تم إيقاف الطلب فوراً عشان ما يحصلش تحميل أو يتكرر."
+        } else {
+            "Connection lost! Request stopped immediately so it won't hang or repeat."
+        }
+
+    private fun timeoutAbortedMessage(): String =
+        if (lastLanguageCode == "ar") {
+            "الاتصال ضعيف أو اتقطع — تم إيقاف الطلب، حاول تاني بعد ما الشبكة تستقر."
+        } else {
+            "Network timed out — request stopped so it won't repeat. Please try again."
+        }
+
+    private fun launchOnlineMutation(
+        guardDuplicate: Boolean = true,
+        showAbortedOnCancel: Boolean = true,
+        timeoutMs: Long = 12_000L,
+        onAbortedOrTimeout: (() -> Unit)? = null,
+        block: suspend () -> Unit
+    ) {
+        if (guardDuplicate && (activeMutationJob?.isActive == true || _isBusy.value)) {
+            return
+        }
+        if (!networkMonitor.isCurrentlyConnected()) {
+            onAbortedOrTimeout?.invoke()
+            _events.tryEmit(offlineBlockedMessage())
+            return
+        }
+        val job = viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                withTimeout(timeoutMs) {
+                    block()
+                }
+            } catch (_: TimeoutCancellationException) {
+                onAbortedOrTimeout?.invoke()
+                _events.tryEmit(timeoutAbortedMessage())
+            } catch (ce: CancellationException) {
+                onAbortedOrTimeout?.invoke()
+                if (showAbortedOnCancel && (ce is OfflineAbortCancellation || !networkMonitor.isCurrentlyConnected())) {
+                    _events.tryEmit(offlineAbortedMessage())
+                }
+                throw ce
+            } finally {
+                _isBusy.value = false
+            }
+        }
+        activeMutationJob = job
+        job.invokeOnCompletion {
+            if (activeMutationJob === job) {
+                activeMutationJob = null
+            }
+        }
+    }
+
     init {
+        // Immediately stop any in-flight mutation or chat send if internet drops
+        viewModelScope.launch {
+            networkMonitor.isOnlineFlow.collect { online ->
+                if (!online) {
+                    val currentJob = activeMutationJob
+                    if (currentJob?.isActive == true) {
+                        currentJob.cancel(OfflineAbortCancellation())
+                    }
+                    val currentChatJob = chatSendJob
+                    if (currentChatJob?.isActive == true) {
+                        currentChatJob.cancel(OfflineAbortCancellation())
+                    }
+                    if (_isBusy.value) {
+                        _isBusy.value = false
+                    }
+                }
+            }
+        }
         // Automatic midnight (12:00 AM) rollover for Captain's daily shift stats
         viewModelScope.launch {
             while (true) {
@@ -729,6 +824,21 @@ class EmberViewModel(
                     rolePreferences.saveRole(targetRole)
                 }
             }
+            val savedDriverOnline = rolePreferences.bgDriverOnlineFlow(currentUserId).firstOrNull() == true
+            if (_role.value == UserRole.DRIVER && savedDriverOnline && loaded != null) {
+                val liveCfg = runCatching { repository.observePricingConfig().firstOrNull() }.getOrNull() ?: pricingConfig.value
+                val allowed = !loaded.accountDisabled &&
+                    !loaded.isCurrentlyBanned &&
+                    loaded.isVerifiedCaptain &&
+                    (!liveCfg.enforceSubscription || loaded.subscriptionExempt || loaded.hasActiveSubscription)
+                if (allowed) {
+                    _driverOnline.value = true
+                    repository.publishDriverBeacon(true, _currentLocation.value, 0.0, loaded)
+                } else {
+                    rolePreferences.saveBgDriverOnline(currentUserId, false)
+                    _driverOnline.value = false
+                }
+            }
             syncFcmToken()
         }
         viewModelScope.launch {
@@ -736,6 +846,14 @@ class EmberViewModel(
                 val current = _draft.value
                 val updated = current.copy(pricing = cfg)
                 _draft.value = updated.copy(riderOfferFare = updated.suggestedFare)
+                if (_driverOnline.value && _role.value == UserRole.DRIVER) {
+                    val loadedProfile = (profileState.value as? UiState.Success)?.data
+                    if (loadedProfile != null && checkCaptainEligibility(loadedProfile) != null) {
+                        _driverOnline.value = false
+                        rolePreferences.saveBgDriverOnline(currentUserId, false)
+                        repository.publishDriverBeacon(false, _currentLocation.value, 0.0, loadedProfile)
+                    }
+                }
             }
         }
         // Automatically refresh OSRM main street route for active ride or rider draft
@@ -913,10 +1031,8 @@ class EmberViewModel(
     fun createLinkedRiderAccount() {
         val profile = currentProfileOrDefault()
         userManuallySwitchedRole = true
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.activateLinkedRiderAccount()
-            _isBusy.value = false
             res.onSuccess {
                 _role.value = UserRole.RIDER
                 rolePreferences.saveRole(UserRole.RIDER)
@@ -941,8 +1057,7 @@ class EmberViewModel(
         vehiclePhotoData: String = ""
     ) {
         val docsCount = _captainDocs.value.count
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.submitLinkedCaptainApplication(
                 vehicleType = vehicleType,
                 makeModel = makeModel,
@@ -952,7 +1067,6 @@ class EmberViewModel(
                 walletNumber = walletNumber,
                 vehiclePhotoData = vehiclePhotoData
             )
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Captain application sent! Wait for Admin approval to switch between Rider & Captain.")
             }.onFailure {
@@ -1012,9 +1126,14 @@ class EmberViewModel(
                         }
                     }
                     val now = System.currentTimeMillis()
+                    val elapsedMs = if (lastGpsPublishMs == 0L) Long.MAX_VALUE else (now - lastGpsPublishMs)
                     val movedKm = lastGpsPublishLoc?.let { GeoHash.haversineKm(it, loc) } ?: 999.0
-                    val shouldPublish = (now - lastGpsPublishMs) >= 6000L || movedKm >= 0.030
-                    if (shouldPublish) {
+                    val shouldPublish = GpsPublishPolicy.shouldPublish(
+                        elapsedMs = elapsedMs,
+                        movedKm = movedKm,
+                        forceImmediate = lastGpsPublishLoc == null
+                    )
+                    if (shouldPublish && networkMonitor.isCurrentlyConnected()) {
                         lastGpsPublishMs = now
                         lastGpsPublishLoc = loc
                         val bearing = if (GeoHash.haversineKm(prev, loc) >= 0.005) {
@@ -1022,10 +1141,19 @@ class EmberViewModel(
                         } else 0.0
                         val activeDriver = activeDriverRide.value
                         if (activeDriver != null && activeDriver.driverId == currentUserId) {
-                            repository.updateDriverGps(activeDriver.id, loc, bearing)
+                            postTripQueue.enqueue {
+                                if (networkMonitor.isCurrentlyConnected()) {
+                                    repository.updateDriverGps(activeDriver.id, loc, bearing)
+                                }
+                            }
                         }
                         if (_role.value == UserRole.DRIVER && _driverOnline.value) {
-                            repository.publishDriverBeacon(true, loc, bearing, currentProfileOrDefault())
+                            val snapshotProfile = currentProfileOrDefault()
+                            postTripQueue.enqueue {
+                                if (networkMonitor.isCurrentlyConnected()) {
+                                    repository.publishDriverBeacon(true, loc, bearing, snapshotProfile)
+                                }
+                            }
                         }
                     }
                 }
@@ -1070,6 +1198,7 @@ class EmberViewModel(
     }
 
     fun startMapPick(target: MapPickTarget) {
+        _pendingQuickMapTap.value = null
         _mapPickTarget.value = target
     }
 
@@ -1077,23 +1206,48 @@ class EmberViewModel(
         _mapPickTarget.value = MapPickTarget.NONE
     }
 
+    fun dismissQuickMapTap() {
+        _pendingQuickMapTap.value = null
+    }
+
+    fun confirmQuickMapTap(target: MapPickTarget, languageCode: String) {
+        val latLng = _pendingQuickMapTap.value ?: return
+        _pendingQuickMapTap.value = null
+        applyMapPointForTarget(latLng, target, languageCode)
+    }
+
     fun onMapPointSelected(latLng: LatLng, languageCode: String) {
         lastLanguageCode = languageCode
         val target = _mapPickTarget.value
-        if (target == MapPickTarget.NONE) return
+        if (target == MapPickTarget.NONE) {
+            if (_role.value == UserRole.RIDER && activeRiderRide.value == null) {
+                if (!ServiceArea.contains(latLng)) {
+                    _events.tryEmit(ServiceArea.outsideZoneMessage(languageCode == "ar"))
+                    return
+                }
+                _pendingQuickMapTap.value = latLng
+            }
+            return
+        }
         _mapPickTarget.value = MapPickTarget.NONE
+        applyMapPointForTarget(latLng, target, languageCode)
+    }
+
+    private fun applyMapPointForTarget(latLng: LatLng, target: MapPickTarget, languageCode: String) {
+        lastLanguageCode = languageCode
         if (!ServiceArea.contains(latLng)) {
             _events.tryEmit(ServiceArea.outsideZoneMessage(languageCode == "ar"))
             return
         }
         viewModelScope.launch {
             val place = RoutingAndGeocoding.reverseGeocode(latLng, languageCode)
-            val updated = if (target == MapPickTarget.PICKUP) {
-                updatePickup(place)
-            } else {
-                updateDropoff(place)
+            when (target) {
+                MapPickTarget.PICKUP -> if (updatePickup(place)) _cameraFitTrigger.value++
+                MapPickTarget.DROPOFF -> if (updateDropoff(place)) _cameraFitTrigger.value++
+                MapPickTarget.HOME -> saveHomePlace(place)
+                MapPickTarget.WORK -> saveWorkPlace(place)
+                MapPickTarget.NONE -> Unit
             }
-            if (updated) _cameraFitTrigger.value++
         }
     }
 
@@ -1107,6 +1261,19 @@ class EmberViewModel(
         viewModelScope.launch {
             val place = RoutingAndGeocoding.reverseGeocode(loc, languageCode)
             if (updatePickup(place)) _cameraFitTrigger.value++
+        }
+    }
+
+    fun useCurrentLocationAsSavedPlace(isHome: Boolean, languageCode: String) {
+        lastLanguageCode = languageCode
+        val loc = _currentLocation.value
+        if (!ServiceArea.contains(loc)) {
+            _events.tryEmit(ServiceArea.outsideZoneMessage(languageCode == "ar"))
+            return
+        }
+        viewModelScope.launch {
+            val place = RoutingAndGeocoding.reverseGeocode(loc, languageCode)
+            if (isHome) saveHomePlace(place) else saveWorkPlace(place)
         }
     }
 
@@ -1282,8 +1449,7 @@ class EmberViewModel(
             _events.tryEmit("Choose a different pickup and drop-off spot.")
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.createRideRequest(
                 profile = profile,
                 pickup = d.pickup,
@@ -1296,7 +1462,6 @@ class EmberViewModel(
                 vehicleType = d.vehicleType,
                 paymentMethod = d.paymentMethod
             )
-            _isBusy.value = false
             res.onSuccess { rideId ->
                 autoAcceptRideId = if (d.autoAccept) rideId else null
                 _dismissedCompletedRideId.value = null
@@ -1339,10 +1504,8 @@ class EmberViewModel(
             )
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.updateOpenRideFare(ride.id, nextFare)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit(
                     if (lastLanguageCode == "ar") "تم تحديث عرضك إلى ${nextFare.toInt()} ${cfg.currencyLabel}."
@@ -1355,7 +1518,7 @@ class EmberViewModel(
     }
 
     fun markRiderComing(rideId: String) {
-        viewModelScope.launch {
+        launchOnlineMutation {
             repository.markRiderComing(rideId)
                 .onSuccess { _events.tryEmit("Captain notified that you're on your way!") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not update status.")) }
@@ -1368,10 +1531,8 @@ class EmberViewModel(
             _events.tryEmit(if (lastLanguageCode == "ar") "انتهت مدة العرض ده — اطلب من الكابتن يبعت عرض جديد." else "This offer has expired.")
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.acceptOfferAtomically(ride, offer)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Matched with ${offer.driverName} at ${pricingConfig.value.currencyLabel} ${"%.0f".format(offer.offerPrice)}!")
             }.onFailure {
@@ -1382,7 +1543,7 @@ class EmberViewModel(
 
     fun declineOffer(offer: RideOffer) {
         val ride = activeRiderRide.value ?: return
-        viewModelScope.launch {
+        launchOnlineMutation {
             repository.declineOffer(ride.id, offer.id)
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not decline offer.")) }
         }
@@ -1401,11 +1562,14 @@ class EmberViewModel(
             _events.tryEmit(if (lastLanguageCode == "ar") "اكتب سبب الإلغاء الأول." else "Please enter a cancellation reason.")
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.cancelRide(ride.id, cleanReason, cleanName, asRole)
-            _isBusy.value = false
             res.onSuccess {
+                postTripQueue.enqueue {
+                    if (networkMonitor.isCurrentlyConnected()) {
+                        repository.incrementOwnCancellationCount()
+                    }
+                }
                 _events.tryEmit(
                     if (lastLanguageCode == "ar") "تم إلغاء الرحلة وإرسال السبب للإدارة."
                     else "Ride cancelled and reported to Admin."
@@ -1420,39 +1584,42 @@ class EmberViewModel(
     }
 
     fun submitAnonymousRating(ride: Ride, asRole: UserRole, stars: Int) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        val targetUserId = if (asRole == UserRole.RIDER) ride.driverId else ride.riderId
+        launchOnlineMutation {
             val res = repository.submitAnonymousRating(ride, asRole, stars)
-            _isBusy.value = false
             res.onSuccess {
                 if (asRole == UserRole.RIDER) _dismissedCompletedRideId.value = ride.id
                 else _dismissedDriverCompletedRideId.value = ride.id
                 _events.tryEmit("Anonymous rating saved — thank you!")
-                checkFiveTripReviewMilestone()
+                // Run heavy aggregate rating & 5-trip counter tasks asynchronously via BackgroundTaskQueue
+                postTripQueue.enqueue {
+                    if (networkMonitor.isCurrentlyConnected()) {
+                        if (targetUserId.isNotBlank()) {
+                            repository.syncTargetAggregateRating(targetUserId, stars)
+                        }
+                        checkFiveTripReviewMilestone()
+                    }
+                }
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not save rating."))
             }
         }
     }
 
-    private fun checkFiveTripReviewMilestone() {
-        viewModelScope.launch {
-            repository.incrementOwnCompletedTrips()
-            val completedCount = combinedHistory.value.count { it.first.statusEnum == RideStatus.COMPLETED }
-                .coerceAtLeast(currentProfileOrDefault().totalTrips.toInt() + 1)
-            val lastMilestone = rolePreferences.lastReviewMilestoneFlow.firstOrNull() ?: 0
-            if (completedCount >= 5 && completedCount / 5 > lastMilestone / 5) {
-                rolePreferences.saveLastReviewMilestone(completedCount)
-                _showAppReviewPrompt.value = true
-            }
+    private suspend fun checkFiveTripReviewMilestone() {
+        repository.incrementOwnCompletedTrips()
+        val completedCount = combinedHistory.value.count { it.first.statusEnum == RideStatus.COMPLETED }
+            .coerceAtLeast(currentProfileOrDefault().totalTrips.toInt() + 1)
+        val lastMilestone = rolePreferences.lastReviewMilestoneFlow.firstOrNull() ?: 0
+        if (completedCount >= 5 && completedCount / 5 > lastMilestone / 5) {
+            rolePreferences.saveLastReviewMilestone(completedCount)
+            _showAppReviewPrompt.value = true
         }
     }
 
     fun submitAppReview(stars: Int, comment: String, ratedOnPlay: Boolean) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.submitAppReview(currentProfileOrDefault(), role.value, stars, comment, ratedOnPlay)
-            _isBusy.value = false
             _showAppReviewPrompt.value = false
             res.onSuccess { _events.tryEmit("Thank you for reviewing Cargo!") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not submit review.")) }
@@ -1479,9 +1646,17 @@ class EmberViewModel(
             )
             return
         }
+        if (!networkMonitor.isCurrentlyConnected()) {
+            _events.tryEmit(offlineBlockedMessage())
+            return
+        }
         val key = "${ride.id}_${asRole.name}"
         _optimisticallyHiddenHistoryKeys.value = _optimisticallyHiddenHistoryKeys.value + key
-        viewModelScope.launch {
+        launchOnlineMutation(
+            onAbortedOrTimeout = {
+                _optimisticallyHiddenHistoryKeys.value = _optimisticallyHiddenHistoryKeys.value - key
+            }
+        ) {
             val res = repository.hideRideFromHistory(ride, asRole)
             res.onSuccess {
                 _events.tryEmit(
@@ -1501,7 +1676,7 @@ class EmberViewModel(
         if (profile.accountDisabled) return "Your account has been disabled by Admin."
         if (profile.isCurrentlyBanned) return "Your account is suspended until further notice."
         if (!profile.isVerifiedCaptain) return "Waiting for Admin approval before going online or accepting rides."
-        if (pricingConfig.value.enforceSubscription && !profile.hasActiveSubscription) {
+        if (pricingConfig.value.enforceSubscription && !profile.subscriptionExempt && !profile.hasActiveSubscription) {
             return "Monthly subscription (${pricingConfig.value.currencyLabel} ${"%.0f".format(pricingConfig.value.monthlySubscriptionFee)}) required. Contact Admin."
         }
         return null
@@ -1509,23 +1684,42 @@ class EmberViewModel(
 
     fun setDriverOnline(online: Boolean) {
         if (online) {
+            if (!networkMonitor.isCurrentlyConnected()) {
+                _driverOnline.value = false
+                _events.tryEmit(offlineBlockedMessage())
+                return
+            }
             val blockedMsg = checkCaptainEligibility(currentProfileOrDefault())
             if (blockedMsg != null) {
                 _driverOnline.value = false
                 _events.tryEmit(blockedMsg)
                 return
             }
-        }
-        _driverOnline.value = online
-        viewModelScope.launch {
-            rolePreferences.saveBgDriverOnline(currentUserId, online)
-            val res = repository.publishDriverBeacon(online, currentLocation.value, 0.0, currentProfileOrDefault())
-            res.onSuccess {
-                val msg = if (online) "You're online — listening to sector ${currentGeohashCell.value}" else "You're now offline."
-                _events.tryEmit(msg)
-            }.onFailure {
-                _events.tryEmit(friendlyFirestoreMessage(it, "Could not update driver status."))
+            launchOnlineMutation {
+                _driverOnline.value = true
+                rolePreferences.saveBgDriverOnline(currentUserId, true)
+                val res = repository.publishDriverBeacon(true, currentLocation.value, 0.0, currentProfileOrDefault())
+                res.onSuccess {
+                    _events.tryEmit("You're online — listening to sector ${currentGeohashCell.value}")
+                }.onFailure {
+                    _driverOnline.value = false
+                    rolePreferences.saveBgDriverOnline(currentUserId, false)
+                    _events.tryEmit(friendlyFirestoreMessage(it, "Could not update driver status."))
+                }
             }
+            return
+        }
+        _driverOnline.value = false
+        viewModelScope.launch {
+            rolePreferences.saveBgDriverOnline(currentUserId, false)
+            if (networkMonitor.isCurrentlyConnected()) {
+                runCatching {
+                    withTimeout(6_000L) {
+                        repository.publishDriverBeacon(false, currentLocation.value, 0.0, currentProfileOrDefault())
+                    }
+                }
+            }
+            _events.tryEmit("You're now offline.")
         }
     }
 
@@ -1536,16 +1730,14 @@ class EmberViewModel(
             _events.tryEmit(blockedMsg)
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.acceptRideAtRiderFareAtomically(ride, profile, currentLocation.value)
-            _isBusy.value = false
             res.onSuccess {
                 _dismissedDriverCompletedRideId.value = null
                 _cameraFitTrigger.value++
                 _events.tryEmit("Ride accepted at ${pricingConfig.value.currencyLabel} ${"%.0f".format(ride.riderOfferFare)}!")
             }.onFailure {
-                _events.tryEmit("This ride was already taken by another captain.")
+                _events.tryEmit(friendlyFirestoreMessage(it, "This ride was already taken by another captain."))
             }
         }
     }
@@ -1557,15 +1749,13 @@ class EmberViewModel(
             _events.tryEmit(blockedMsg)
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.submitDriverOffer(
                 ride = ride,
                 profile = profile,
                 offerPrice = price,
                 driverLocation = currentLocation.value
             )
-            _isBusy.value = false
             res.onSuccess { expiresAt ->
                 _driverOfferExpiries.value = _driverOfferExpiries.value + (ride.id to expiresAt)
                 _events.tryEmit("Offer sent: ${pricingConfig.value.currencyLabel} ${"%.0f".format(price)} to ${ride.riderName} (30s)")
@@ -1595,11 +1785,9 @@ class EmberViewModel(
                 else -> currentLocation.value
             }
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val bearing = GeoHash.bearingDegrees(currentLocation.value, targetLoc)
             val res = repository.advanceRideStatus(ride.id, next, targetLoc, bearing)
-            _isBusy.value = false
             res.onSuccess {
                 _currentLocation.value = targetLoc
                 _cameraFitTrigger.value++
@@ -1624,10 +1812,32 @@ class EmberViewModel(
 
     fun sendChatMessage(text: String) {
         val ride = activeRideForChat.value ?: return
-        viewModelScope.launch {
-            val res = repository.sendMessage(ride, currentProfileOrDefault().displayName, text)
-            res.onFailure {
-                _events.tryEmit(friendlyFirestoreMessage(it, "Message failed to send."))
+        if (chatSendJob?.isActive == true) return
+        if (!networkMonitor.isCurrentlyConnected()) {
+            _events.tryEmit(offlineBlockedMessage())
+            return
+        }
+        val job = viewModelScope.launch {
+            try {
+                withTimeout(8_000L) {
+                    val res = repository.sendMessage(ride, currentProfileOrDefault().displayName, text)
+                    res.onFailure {
+                        _events.tryEmit(friendlyFirestoreMessage(it, "Message failed to send."))
+                    }
+                }
+            } catch (_: TimeoutCancellationException) {
+                _events.tryEmit(timeoutAbortedMessage())
+            } catch (ce: CancellationException) {
+                if (ce is OfflineAbortCancellation || !networkMonitor.isCurrentlyConnected()) {
+                    _events.tryEmit(offlineAbortedMessage())
+                }
+                throw ce
+            }
+        }
+        chatSendJob = job
+        job.invokeOnCompletion {
+            if (chatSendJob === job) {
+                chatSendJob = null
             }
         }
     }
@@ -1644,8 +1854,7 @@ class EmberViewModel(
         walletNumber: String = "",
         vehiclePhotoData: String = ""
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.updateVehicleDetails(
                 makeModel = makeModel,
                 color = color,
@@ -1656,7 +1865,6 @@ class EmberViewModel(
                 walletNumber = walletNumber,
                 vehiclePhotoData = vehiclePhotoData
             )
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Profile updated.")
             }.onFailure {
@@ -1667,7 +1875,14 @@ class EmberViewModel(
 
     fun onCaptainDocsChanged(updated: CaptainDocsSummary) {
         _captainDocs.value = updated
-        viewModelScope.launch {
+        if (!networkMonitor.isCurrentlyConnected()) {
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "تم حفظ المستندات على الجهاز (${updated.count}/5) — وصّل النت لمزامنة المراجعة."
+                else "Documents saved on device (${updated.count}/5) — reconnect to sync review status."
+            )
+            return
+        }
+        launchOnlineMutation(guardDuplicate = false) {
             val res = repository.updateVerificationMetadata(updated.count)
             res.onSuccess {
                 val msg = if (updated.allUploaded) {
@@ -1686,10 +1901,8 @@ class EmberViewModel(
 
     fun saveAdminPricing(config: PricingConfig) {
         if (!isAdmin) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.savePricingConfig(config)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Live pricing & subscription saved (${config.currencyLabel}).")
             }.onFailure {
@@ -1700,10 +1913,8 @@ class EmberViewModel(
 
     fun saveAdminReleaseConfig(config: AppReleaseConfig) {
         if (!isAdmin) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.saveAppReleaseConfig(config)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit(
                     if (lastLanguageCode == "ar") "تم حفظ إعدادات التحديث والإصدار (${config.latestVersionName}) ✓"
@@ -1728,10 +1939,8 @@ class EmberViewModel(
 
     fun setCaptainVerification(targetUserId: String, status: String) {
         if (!isAdmin || targetUserId.isBlank()) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.updateCaptainVerificationStatus(targetUserId, status)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Captain status set to $status.")
             }.onFailure {
@@ -1743,10 +1952,8 @@ class EmberViewModel(
     fun banUser(targetUserId: String, days: Int, reason: String = "") {
         if (!isAdmin || targetUserId.isBlank()) return
         val until = if (days <= 0) 0L else System.currentTimeMillis() + days * 24L * 60L * 60L * 1000L
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.updateUserBan(targetUserId, until, reason)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit(if (days <= 0) "User unbanned." else "User suspended for $days day(s).")
             }.onFailure {
@@ -1757,11 +1964,9 @@ class EmberViewModel(
 
     fun deleteUserAccount(targetUserId: String) {
         if (!isAdmin || targetUserId.isBlank()) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             repository.setUserDisabled(targetUserId, true)
             val res = repository.deleteUserProfile(targetUserId)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("User profile removed.")
             }.onFailure {
@@ -1779,10 +1984,8 @@ class EmberViewModel(
         val safeDays = days.coerceIn(1, 365)
         val base = maxOf(System.currentTimeMillis(), currentUntilMillis)
         val next = base + safeDays * 24L * 60L * 60L * 1000L
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.updateCaptainSubscription(targetUserId, next)
-            _isBusy.value = false
             res.onSuccess { _events.tryEmit("Captain subscription extended +$safeDays days!") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not update subscription.")) }
         }
@@ -1790,21 +1993,69 @@ class EmberViewModel(
 
     fun revokeCaptainSubscription(targetUserId: String) {
         if (!isAdmin || targetUserId.isBlank()) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.updateCaptainSubscription(targetUserId, 0L)
-            _isBusy.value = false
-            res.onSuccess { _events.tryEmit("Captain subscription ended.") }
-                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not update subscription.")) }
+            res.onSuccess {
+                _events.tryEmit(if (lastLanguageCode == "ar") "تم إنهاء اشتراك الكابتن." else "Captain subscription ended.")
+            }.onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not update subscription.")) }
+        }
+    }
+
+    fun reduceCaptainSubscriptionDays(targetUserId: String, currentUntilMillis: Long, days: Int) {
+        if (!isAdmin || targetUserId.isBlank()) return
+        val safeDays = days.coerceIn(1, 3650)
+        val now = System.currentTimeMillis()
+        val reduced = currentUntilMillis - safeDays * 24L * 60L * 60L * 1000L
+        val next = if (reduced <= now) 0L else reduced
+        launchOnlineMutation {
+            val res = repository.updateCaptainSubscription(targetUserId, next)
+            res.onSuccess {
+                _events.tryEmit(
+                    if (next == 0L) {
+                        if (lastLanguageCode == "ar") "تم إنهاء الاشتراك بعد خصم $safeDays يوم." else "Subscription ended (-$safeDays d)."
+                    } else {
+                        if (lastLanguageCode == "ar") "تم خصم $safeDays يوم من الاشتراك." else "Reduced subscription by -$safeDays days."
+                    }
+                )
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not update subscription."))
+            }
+        }
+    }
+
+    fun setCaptainSubscriptionExempt(targetUserId: String, exempt: Boolean) {
+        if (!isAdmin || targetUserId.isBlank()) return
+        launchOnlineMutation {
+            val res = repository.updateCaptainSubscriptionExempt(targetUserId, exempt)
+            res.onSuccess {
+                _events.tryEmit(
+                    if (exempt) {
+                        if (lastLanguageCode == "ar") "تم إعفاء الكابتن من شرط الاشتراك." else "Captain exempted from subscription requirement."
+                    } else {
+                        if (lastLanguageCode == "ar") "تم تفعيل شرط الاشتراك على الكابتن." else "Subscription requirement enabled for this Captain."
+                    }
+                )
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not update captain subscription setting."))
+            }
+        }
+    }
+
+    fun toggleCaptainSubscriptionActive(targetUserId: String, activate: Boolean, currentUntilMillis: Long) {
+        if (!isAdmin || targetUserId.isBlank()) return
+        if (activate) {
+            val now = System.currentTimeMillis()
+            if (currentUntilMillis > now) return
+            extendCaptainSubscriptionDays(targetUserId, now, 30)
+        } else {
+            revokeCaptainSubscription(targetUserId)
         }
     }
 
     fun sendAdminNotification(targetUserId: String, targetName: String, title: String, body: String) {
         if (!isAdmin) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.sendAdminNotification(targetUserId, targetName, title, body)
-            _isBusy.value = false
             res.onSuccess { _events.tryEmit("Notification sent!") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not send notification.")) }
         }
@@ -1812,10 +2063,8 @@ class EmberViewModel(
 
     fun deleteAdminNotification(notifId: String) {
         if (!isAdmin || notifId.isBlank()) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.deleteAdminNotification(notifId)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit(if (lastLanguageCode == "ar") "تم حذف الإشعار." else "Notification deleted.")
             }.onFailure {
@@ -1831,13 +2080,11 @@ class EmberViewModel(
         fulfillRequestId: String = ""
     ) {
         if (!isAdmin) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.generateRecoveryCode(targetContact, targetUserId, ttlMinutes)
             if (res.isSuccess && fulfillRequestId.isNotBlank()) {
                 repository.markPasswordResetRequestFulfilled(fulfillRequestId)
             }
-            _isBusy.value = false
             res.onSuccess { created ->
                 _events.tryEmit(
                     if (lastLanguageCode == "ar") "تم إنشاء كود التعيين: ${created.code}"
@@ -1851,10 +2098,8 @@ class EmberViewModel(
 
     fun revokeRecoveryCode(code: String) {
         if (!isAdmin) return
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation {
             val res = repository.revokeRecoveryCode(code)
-            _isBusy.value = false
             res.onSuccess { _events.tryEmit("Recovery code revoked.") }
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not revoke code.")) }
         }
@@ -1867,11 +2112,13 @@ class EmberViewModel(
         contact: String,
         onResult: (Result<String>) -> Unit = {}
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation(
+            onAbortedOrTimeout = {
+                onResult(Result.failure(IllegalStateException(offlineAbortedMessage())))
+            }
+        ) {
             val profileName = currentProfileOrDefault().displayName
             val res = repository.submitPasswordResetRequest(profileName, contact)
-            _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit(
                     if (lastLanguageCode == "ar") {
@@ -1929,8 +2176,11 @@ class EmberViewModel(
             onResult(Result.failure(IllegalStateException("لا يوجد بريد إلكتروني مرتبط بهذا الحساب.")))
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation(
+            onAbortedOrTimeout = {
+                onResult(Result.failure(IllegalStateException(offlineAbortedMessage())))
+            }
+        ) {
             try {
                 val credential = EmailAuthProvider.getCredential(email, cleanOld)
                 user.reauthenticate(credential).await()
@@ -1949,8 +2199,6 @@ class EmberViewModel(
                         )
                     )
                 )
-            } finally {
-                _isBusy.value = false
             }
         }
     }
@@ -1978,16 +2226,17 @@ class EmberViewModel(
             )
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation(
+            onAbortedOrTimeout = {
+                onResult(Result.failure(IllegalStateException(offlineAbortedMessage())))
+            }
+        ) {
             val redeemRes = repository.redeemRecoveryCode(code, contact)
             if (redeemRes.isFailure) {
-                _isBusy.value = false
                 onResult(Result.failure(redeemRes.exceptionOrNull() ?: IllegalStateException("كود التعيين غير صالح.")))
-                return@launch
+                return@launchOnlineMutation
             }
             if (!hasPasswordAuthProvider()) {
-                _isBusy.value = false
                 val honestMsg = if (lastLanguageCode == "ar") {
                     "تم التحقق من كود الأدمن واستهلاكه بنجاح ✓ — حسابك مرتبط بدخول Google فقط حالياً، لذلك تغيير كلمة المرور الفعلي يتم تلقائياً بمجرد تفعيل/ربط دخول البريد وكلمة المرور في Firebase أو عبر Google."
                 } else {
@@ -1995,7 +2244,7 @@ class EmberViewModel(
                 }
                 _events.tryEmit(honestMsg)
                 onResult(Result.success(honestMsg))
-                return@launch
+                return@launchOnlineMutation
             }
             try {
                 user.updatePassword(cleanNew).await()
@@ -2020,8 +2269,6 @@ class EmberViewModel(
                         )
                     )
                 )
-            } finally {
-                _isBusy.value = false
             }
         }
     }
@@ -2032,8 +2279,11 @@ class EmberViewModel(
             onResult(Result.failure(IllegalArgumentException("لا يوجد بريد إلكتروني مسجل.")))
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchOnlineMutation(
+            onAbortedOrTimeout = {
+                onResult(Result.failure(IllegalStateException(offlineAbortedMessage())))
+            }
+        ) {
             try {
                 Firebase.auth.sendPasswordResetEmail(email).await()
                 val msg = if (lastLanguageCode == "ar") "تم إرسال رابط تعيين كلمة المرور إلى $email" else "Password reset email sent to $email"
@@ -2043,24 +2293,33 @@ class EmberViewModel(
                 throw e
             } catch (e: Exception) {
                 onResult(Result.failure(e))
-            } finally {
-                _isBusy.value = false
             }
         }
     }
 
     suspend fun cleanupBeforeSignOut() {
+        activeMutationJob?.cancel()
+        chatSendJob?.cancel()
         gpsJob?.cancel()
         rolePreferences.saveBgDriverOnline(currentUserId, false)
         if (_driverOnline.value) {
             _driverOnline.value = false
-            repository.publishDriverBeacon(false, currentLocation.value, 0.0, currentProfileOrDefault())
+            if (networkMonitor.isCurrentlyConnected()) {
+                runCatching {
+                    withTimeout(4_000L) {
+                        repository.publishDriverBeacon(false, currentLocation.value, 0.0, currentProfileOrDefault())
+                    }
+                }
+            }
         }
         delay(50)
     }
 
     override fun onCleared() {
+        activeMutationJob?.cancel()
+        chatSendJob?.cancel()
         gpsJob?.cancel()
+        postTripQueue.close()
         super.onCleared()
     }
 }

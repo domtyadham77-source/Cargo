@@ -66,6 +66,7 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isValidOptionalString(data, 'email', 120) &&
              isValidOptionalString(data, 'photoUrl', 600) &&
              isValidOptionalString(data, 'mobileNumber', 24) &&
              data.preferredRole in ['RIDER', 'DRIVER'] &&
@@ -87,6 +88,7 @@ service cloud.firestore {
              isValidOptionalString(data, 'banReason', 200) &&
              (!('accountDisabled' in data) || data.accountDisabled is bool) &&
              (!('subscriptionActiveUntilMillis' in data) || (data.subscriptionActiveUntilMillis is int && data.subscriptionActiveUntilMillis >= 0)) &&
+             (!('subscriptionExempt' in data) || data.subscriptionExempt is bool) &&
              (!('seenNotificationIds' in data) || (data.seenNotificationIds is list && data.seenNotificationIds.size() <= 200)) &&
              isValidOptionalString(data, 'fcmToken', 512) &&
              isValidTimestampPast(data.createdAt) &&
@@ -284,7 +286,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'preferredRole', 'ratingAvg', 'ratingCount', 'totalTrips', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'seenNotificationIds', 'fcmToken', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'seenNotificationIds', 'fcmToken', 'createdAt', 'updatedAt']) &&
                        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW']) &&
                        (!('bannedUntilMillis' in incoming()) || incoming().bannedUntilMillis == 0) &&
                        (!('accountDisabled' in incoming()) || incoming().accountDisabled == false) &&
@@ -301,10 +303,10 @@ service cloud.firestore {
                          (request.auth.uid == userId &&
                           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW'] || incoming().verificationStatus == existing().verificationStatus) &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['cancellationCount']) || (incoming().cancellationCount >= 1 && (!('cancellationCount' in existing()) || incoming().cancellationCount == existing().cancellationCount + 1))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'fcmToken', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'fcmToken', 'updatedAt'])) ||
                          // Admin moderates verification, bans, soft-deletes, or manages subscriptions
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'subscriptionExempt', 'updatedAt'])) ||
                          // Counterparty submits anonymous post-trip aggregate rating increment
                          (request.auth.uid != userId &&
                           incoming().ratingCount == existing().ratingCount + 1 &&

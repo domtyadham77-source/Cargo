@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apartment
@@ -60,7 +61,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
@@ -168,6 +168,8 @@ fun RiderFlowSheet(
     onClearPlaceSearch: () -> Unit = {},
     onPickOnMap: (MapPickTarget) -> Unit = {},
     onUseCurrentLocationAsPickup: () -> Unit = {},
+    onUseCurrentLocationAsHome: () -> Unit = {},
+    onUseCurrentLocationAsWork: () -> Unit = {},
     onAdjustDraftFare: (Double) -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit = {},
     onUpdateDraftNote: (String) -> Unit,
@@ -206,8 +208,8 @@ fun RiderFlowSheet(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when (activeRide?.statusEnum) {
             null -> RiderPlanContent(
@@ -219,8 +221,6 @@ fun RiderFlowSheet(
                 homePlace = homePlace,
                 workPlace = workPlace,
                 lastRideSnapshot = lastRideSnapshot,
-                onPickPickup = { pickingPickup = true },
-                onPickDropoff = { pickingDropoff = true },
                 onUseOrSetHome = {
                     if (homePlace != null) onUpdateDropoff(homePlace) else pickingHome = true
                 },
@@ -355,12 +355,12 @@ fun RiderFlowSheet(
             onUseMyLocation = {
                 onClearPlaceSearch()
                 pickingHome = false
-                onPickOnMap(MapPickTarget.PICKUP)
+                onUseCurrentLocationAsHome()
             },
             onPickOnMap = {
                 onClearPlaceSearch()
                 pickingHome = false
-                onPickOnMap(MapPickTarget.DROPOFF)
+                onPickOnMap(MapPickTarget.HOME)
             },
             onSelect = {
                 onClearPlaceSearch()
@@ -384,12 +384,12 @@ fun RiderFlowSheet(
             onUseMyLocation = {
                 onClearPlaceSearch()
                 pickingWork = false
-                onPickOnMap(MapPickTarget.PICKUP)
+                onUseCurrentLocationAsWork()
             },
             onPickOnMap = {
                 onClearPlaceSearch()
                 pickingWork = false
-                onPickOnMap(MapPickTarget.DROPOFF)
+                onPickOnMap(MapPickTarget.WORK)
             },
             onSelect = {
                 onClearPlaceSearch()
@@ -414,8 +414,6 @@ private fun RiderPlanContent(
     homePlace: CityPlace?,
     workPlace: CityPlace?,
     lastRideSnapshot: LastRideSnapshot?,
-    onPickPickup: () -> Unit,
-    onPickDropoff: () -> Unit,
     onUseOrSetHome: () -> Unit,
     onEditHome: () -> Unit,
     onUseOrSetWork: () -> Unit,
@@ -430,7 +428,7 @@ private fun RiderPlanContent(
 ) {
     val isAr = LocalAppLanguage.current.isRtl
     val cur = draft.pricing.currencyLabel
-    var showTripOptions by remember { mutableStateOf(false) }
+    var showPaymentPicker by remember { mutableStateOf(false) }
 
     // Sheet drag handle
     Box(
@@ -604,7 +602,7 @@ private fun RiderPlanContent(
         )
     }
 
-    // Sticky Bottom Action Bar: Payment Badge | Primary EmberOrange CTA | Options Sliders
+    // Primary Bottom Action Bar: Payment Method (3 choices) | Find Drivers CTA
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -614,18 +612,22 @@ private fun RiderPlanContent(
             shape = RoundedCornerShape(16.dp),
             color = SignalGreenContainer,
             border = BorderStroke(1.dp, SignalGreen.copy(alpha = 0.6f)),
-            onClick = { showTripOptions = true },
+            onClick = { showPaymentPicker = true },
             modifier = Modifier
                 .heightIn(min = 52.dp)
                 .testTag("payment_method_button")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = if (draft.paymentMethod == PaymentMethod.CASH) Icons.Rounded.Payments else Icons.Rounded.AccountBalanceWallet,
+                    imageVector = when (draft.paymentMethod) {
+                        PaymentMethod.CASH -> Icons.Rounded.Payments
+                        PaymentMethod.INSTAPAY -> Icons.Rounded.AccountBalance
+                        PaymentMethod.VODAFONE_CASH -> Icons.Rounded.AccountBalanceWallet
+                    },
                     contentDescription = if (isAr) draft.paymentMethod.labelAr else draft.paymentMethod.labelEn,
                     tint = SignalGreen,
                     modifier = Modifier.size(20.dp)
@@ -636,7 +638,7 @@ private fun RiderPlanContent(
                         PaymentMethod.INSTAPAY -> if (isAr) "إنستا" else "Insta"
                         PaymentMethod.VODAFONE_CASH -> if (isAr) "محفظة" else "Wallet"
                     },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     color = SignalGreen,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -651,65 +653,107 @@ private fun RiderPlanContent(
             modifier = Modifier.weight(1f),
             onClick = onRequestRide
         )
+    }
 
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = CoalCard,
-            border = BorderStroke(1.dp, if (draft.note.isNotBlank()) EmberOrange else CoalBorder),
-            onClick = { showTripOptions = true },
-            modifier = Modifier
-                .size(52.dp)
-                .testTag("trip_options_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = if (isAr) "خيارات الرحلة" else "Trip options",
-                    tint = if (draft.note.isNotBlank()) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
+    // Scrollable Extra Options directly below: Home / Work / Last Ride + Captain Note
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .height(1.dp)
+            .background(CoalBorder)
+    )
+
+    Text(
+        text = if (isAr) "الأماكن المحفوظة السريعة" else "Saved Quick Places",
+        style = MaterialTheme.typography.labelLarge,
+        color = TextSecondary
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SavedPlaceChip(
+            icon = Icons.Rounded.Home,
+            label = homePlace?.name?.take(14) ?: (if (isAr) "حدد البيت" else "Set Home"),
+            saved = homePlace != null,
+            testTag = "quick_place_home",
+            onClick = onUseOrSetHome,
+            onEdit = onEditHome
+        )
+        SavedPlaceChip(
+            icon = Icons.Rounded.Work,
+            label = workPlace?.name?.take(14) ?: (if (isAr) "حدد الشغل" else "Set Work"),
+            saved = workPlace != null,
+            testTag = "quick_place_work",
+            onClick = onUseOrSetWork,
+            onEdit = onEditWork
+        )
+        if (lastRideSnapshot != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CoalCard,
+                border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f)),
+                onClick = onRebookLastRide,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("quick_rebook_last")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Replay, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (isAr) "آخر مشوار" else "Last Ride",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmberOrangeGlow,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
 
-    if (showTripOptions) {
-        TripOptionsDialog(
-            draft = draft,
-            homePlace = homePlace,
-            workPlace = workPlace,
-            lastRideSnapshot = lastRideSnapshot,
-            nearbyDriverCount = nearbyDriverCount,
-            onPickPickup = {
-                showTripOptions = false
-                onPickPickup()
+    OutlinedTextField(
+        value = draft.note,
+        onValueChange = onUpdateNote,
+        label = { Text(if (isAr) "ملاحظة للكابتن" else "Note for captain") },
+        placeholder = { Text(if (isAr) "مثال: قدام بوابة العمارة..." else "Gate or landmark note...") },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = EmberOrange,
+            unfocusedBorderColor = CoalBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ride_note_input")
+    )
+
+    Text(
+        text = if (isAr) {
+            "كباتن قريبين دلوقتي: $nearbyDriverCount · المدة المتوقعة ${draft.activeVehicleEtaMinutes} د · المسافة ${"%.1f".format(draft.distanceKm)} كم"
+        } else {
+            "Nearby captains: $nearbyDriverCount · ETA ${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = TextSecondary,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
+
+    if (showPaymentPicker) {
+        PaymentMethodPickerDialog(
+            selectedMethod = draft.paymentMethod,
+            onSelect = { method ->
+                onSelectPaymentMethod(method)
+                showPaymentPicker = false
             },
-            onPickDropoff = {
-                showTripOptions = false
-                onPickDropoff()
-            },
-            onUseOrSetHome = {
-                showTripOptions = false
-                onUseOrSetHome()
-            },
-            onEditHome = {
-                showTripOptions = false
-                onEditHome()
-            },
-            onUseOrSetWork = {
-                showTripOptions = false
-                onUseOrSetWork()
-            },
-            onEditWork = {
-                showTripOptions = false
-                onEditWork()
-            },
-            onRebookLastRide = {
-                showTripOptions = false
-                onRebookLastRide()
-            },
-            onSelectPaymentMethod = onSelectPaymentMethod,
-            onUpdateNote = onUpdateNote,
-            onDismiss = { showTripOptions = false }
+            onDismiss = { showPaymentPicker = false }
         )
     }
 }
@@ -727,7 +771,7 @@ private fun ScreenshotRideTierCard(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (selected) EmberOrangeContainer.copy(alpha = 0.78f) else CoalCard,
         border = BorderStroke(
             width = if (selected) 1.8.dp else 1.dp,
@@ -736,28 +780,28 @@ private fun ScreenshotRideTierCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 76.dp)
+            .heightIn(min = 64.dp)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = if (selected) EmberOrange.copy(alpha = 0.18f) else CoalElevated,
                 border = BorderStroke(1.dp, if (selected) EmberOrange.copy(alpha = 0.45f) else CoalBorder),
-                modifier = Modifier.size(54.dp)
+                modifier = Modifier.size(46.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
                         tint = if (selected) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
@@ -836,21 +880,9 @@ private fun ScreenshotRideTierCard(
 }
 
 @Composable
-private fun TripOptionsDialog(
-    draft: RideDraft,
-    homePlace: CityPlace?,
-    workPlace: CityPlace?,
-    lastRideSnapshot: LastRideSnapshot?,
-    nearbyDriverCount: Int,
-    onPickPickup: () -> Unit,
-    onPickDropoff: () -> Unit,
-    onUseOrSetHome: () -> Unit,
-    onEditHome: () -> Unit,
-    onUseOrSetWork: () -> Unit,
-    onEditWork: () -> Unit,
-    onRebookLastRide: () -> Unit,
-    onSelectPaymentMethod: (PaymentMethod) -> Unit,
-    onUpdateNote: (String) -> Unit,
+private fun PaymentMethodPickerDialog(
+    selectedMethod: PaymentMethod,
+    onSelect: (PaymentMethod) -> Unit,
     onDismiss: () -> Unit
 ) {
     val isAr = LocalAppLanguage.current.isRtl
@@ -864,166 +896,97 @@ private fun TripOptionsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isAr) "خيارات المشوار" else "Ride Options",
+                    text = if (isAr) "اختر طريقة الدفع" else "Choose Payment Method",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = if (isAr) "إغلاق" else "Close",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = if (isAr) "طريقة الدفع" else "Payment Method",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PaymentMethod.entries.forEach { method ->
-                        val selected = draft.paymentMethod == method
-                        val label = if (isAr) method.labelAr else method.labelEn
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) EmberOrangeContainer else CoalCard,
-                            border = BorderStroke(1.2.dp, if (selected) EmberOrange else CoalBorder),
-                            onClick = { onSelectPaymentMethod(method) },
+                PaymentMethod.entries.forEach { method ->
+                    val selected = selectedMethod == method
+                    val title = if (isAr) method.labelAr else method.labelEn
+                    val subtitle = when (method) {
+                        PaymentMethod.CASH -> if (isAr) "الدفع نقداً للكابتن عند الوصول" else "Pay cash directly to Captain"
+                        PaymentMethod.INSTAPAY -> if (isAr) "تحويل لحظي عبر إنستاباي" else "Instant transfer via InstaPay"
+                        PaymentMethod.VODAFONE_CASH -> if (isAr) "تحويل عبر محفظة فودافون / إلكترونية" else "Vodafone Cash / mobile wallet"
+                    }
+                    val icon = when (method) {
+                        PaymentMethod.CASH -> Icons.Rounded.Payments
+                        PaymentMethod.INSTAPAY -> Icons.Rounded.AccountBalance
+                        PaymentMethod.VODAFONE_CASH -> Icons.Rounded.AccountBalanceWallet
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) SignalGreenContainer else CoalCard,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) SignalGreen else CoalBorder
+                        ),
+                        onClick = { onSelect(method) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 58.dp)
+                            .testTag("payment_method_${method.name.lowercase()}")
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("payment_method_${method.name.lowercase()}")
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = title,
+                                tint = if (selected) SignalGreen else EmberOrangeGlow,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (selected) SignalGreen else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = if (isAr) "محدد" else "Selected",
+                                    tint = SignalGreen,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
                 }
-
-                Text(
-                    text = if (isAr) "الأماكن المحفوظة السريعة" else "Saved Quick Places",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SavedPlaceChip(
-                        icon = Icons.Rounded.Home,
-                        label = homePlace?.name?.take(14) ?: (if (isAr) "حدد البيت" else "Set Home"),
-                        saved = homePlace != null,
-                        testTag = "quick_place_home",
-                        onClick = onUseOrSetHome,
-                        onEdit = onEditHome
-                    )
-                    SavedPlaceChip(
-                        icon = Icons.Rounded.Work,
-                        label = workPlace?.name?.take(14) ?: (if (isAr) "حدد الشغل" else "Set Work"),
-                        saved = workPlace != null,
-                        testTag = "quick_place_work",
-                        onClick = onUseOrSetWork,
-                        onEdit = onEditWork
-                    )
-                    if (lastRideSnapshot != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = CoalCard,
-                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f)),
-                            onClick = onRebookLastRide,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("quick_rebook_last")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Rounded.Replay, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = if (isAr) "آخر مشوار" else "Last Ride",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = EmberOrangeGlow,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EmberOutlinedButton(
-                        text = if (isAr) "تغيير الركوب" else "Change Pickup",
-                        modifier = Modifier.weight(1f),
-                        onClick = onPickPickup
-                    )
-                    EmberOutlinedButton(
-                        text = if (isAr) "تغيير الوجهة" else "Change Dropoff",
-                        modifier = Modifier.weight(1f),
-                        onClick = onPickDropoff
-                    )
-                }
-
-                OutlinedTextField(
-                    value = draft.note,
-                    onValueChange = onUpdateNote,
-                    label = { Text(if (isAr) "ملاحظة للكابتن" else "Note for captain") },
-                    placeholder = { Text(if (isAr) "مثال: قدام بوابة العمارة..." else "Gate or landmark note...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = EmberOrange,
-                        unfocusedBorderColor = CoalBorder
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ride_note_input")
-                )
-
-                Text(
-                    text = if (isAr) {
-                        "كباتن قريبين دلوقتي: $nearbyDriverCount · المدة المتوقعة ${draft.activeVehicleEtaMinutes} د · المسافة ${"%.1f".format(draft.distanceKm)} كم"
-                    } else {
-                        "Nearby captains: $nearbyDriverCount · ETA ${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
             }
         },
         confirmButton = {
-            EmberPrimaryButton(
-                text = if (isAr) "تم" else "Done",
-                onClick = onDismiss
-            )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(if (isAr) "إغلاق" else "Close", color = TextSecondary)
+            }
         }
     )
 }

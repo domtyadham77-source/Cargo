@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiPeople
@@ -196,6 +197,7 @@ fun EmberAppShell(
     val approachRoutePoints by viewModel.approachRoutePoints.collectAsStateWithLifecycle()
     val liveApproachEta by viewModel.liveApproachEta.collectAsStateWithLifecycle()
     val mapPickTarget by viewModel.mapPickTarget.collectAsStateWithLifecycle()
+    val pendingQuickMapTap by viewModel.pendingQuickMapTap.collectAsStateWithLifecycle()
     val useDarkMapTiles by viewModel.useDarkMapTiles.collectAsStateWithLifecycle()
     val cameraFitTrigger by viewModel.cameraFitTrigger.collectAsStateWithLifecycle()
     val cameraRecenterTrigger by viewModel.cameraRecenterTrigger.collectAsStateWithLifecycle()
@@ -640,6 +642,7 @@ fun EmberAppShell(
                                     userLocation = currentLocation,
                                     useDarkTiles = useDarkMapTiles,
                                     pickTarget = mapPickTarget,
+                                    canQuickTapMap = role == UserRole.RIDER && activeRiderRide == null,
                                     fitTrigger = cameraFitTrigger,
                                     recenterTrigger = cameraRecenterTrigger,
                                     onMapTap = { tapped ->
@@ -647,13 +650,13 @@ fun EmberAppShell(
                                     }
                                 )
 
-                                // Floating Top Chrome: Brand + Mode + Lang + GPS + Screenshot-style Route Card
+                                // Floating Top Chrome: Brand + Mode + Lang + GPS + Compact Route Card
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .statusBarsPadding()
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -729,99 +732,135 @@ fun EmberAppShell(
                                         }
                                     }
 
-                                    // Floating Top Route Summary Card (Pickup + Dropoff + Calibrated ETA & km)
+                                    // Floating Top Route Summary Card (Pickup + Dropoff + Direct Map Pin Buttons)
                                     if (role == UserRole.RIDER && activeRiderRide == null && mapPickTarget == MapPickTarget.NONE) {
                                         val isAr = appLanguage.isRtl
                                         Surface(
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = CoalSurface.copy(alpha = 0.96f),
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = CoalSurface.copy(alpha = 0.94f),
                                             border = BorderStroke(1.dp, CoalBorder),
-                                            shadowElevation = 8.dp,
+                                            shadowElevation = 6.dp,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .heightIn(min = 48.dp)
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .clickable { openPickupTrigger++ }
-                                                            .testTag("pickup_selector")
-                                                            .padding(horizontal = 4.dp, vertical = 6.dp)
                                                     ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.EmojiPeople,
-                                                            contentDescription = if (isAr) "مكان الركوب" else "Pickup",
-                                                            tint = SignalGreen,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                        Text(
-                                                            text = draft.pickup.name,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = MaterialTheme.colorScheme.onSurface,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 48.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .clickable { openPickupTrigger++ }
+                                                                .testTag("pickup_selector")
+                                                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.EmojiPeople,
+                                                                contentDescription = if (isAr) "مكان الركوب" else "Pickup",
+                                                                tint = SignalGreen,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                            Text(
+                                                                text = draft.pickup.name,
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = { viewModel.startMapPick(MapPickTarget.PICKUP) },
+                                                            modifier = Modifier.testTag("pickup_map_pin_btn")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.AddLocationAlt,
+                                                                contentDescription = if (isAr) "تحديد مكان الركوب على الخريطة" else "Pick pickup on map",
+                                                                tint = SignalGreen,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
                                                     }
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .padding(start = 30.dp)
+                                                            .padding(start = 28.dp)
                                                             .size(width = 999.dp, height = 1.dp)
                                                             .background(CoalBorder)
                                                     )
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .heightIn(min = 48.dp)
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .clickable { openDropoffTrigger++ }
-                                                            .testTag("dropoff_selector")
-                                                            .padding(horizontal = 4.dp, vertical = 6.dp)
                                                     ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Flag,
-                                                            contentDescription = if (isAr) "الوجهة" else "Drop-off",
-                                                            tint = EmberOrangeGlow,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                        Text(
-                                                            text = draft.dropoff.name,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = MaterialTheme.colorScheme.onSurface,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                        Surface(
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            color = EmberOrangeContainer,
-                                                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 48.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .clickable { openDropoffTrigger++ }
+                                                                .testTag("dropoff_selector")
+                                                                .padding(horizontal = 4.dp, vertical = 4.dp)
                                                         ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Flag,
+                                                                contentDescription = if (isAr) "الوجهة" else "Drop-off",
+                                                                tint = EmberOrangeGlow,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
                                                             Text(
-                                                                text = if (isAr) {
-                                                                    "~${draft.activeVehicleEtaMinutes} د · ${"%.1f".format(draft.distanceKm)} كم"
-                                                                } else {
-                                                                    "~${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
-                                                                },
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = EmberOrangeGlow,
-                                                                fontWeight = FontWeight.Bold,
+                                                                text = draft.dropoff.name,
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                fontWeight = FontWeight.SemiBold,
                                                                 maxLines = 1,
-                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            Surface(
+                                                                shape = RoundedCornerShape(999.dp),
+                                                                color = EmberOrangeContainer,
+                                                                border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
+                                                            ) {
+                                                                Text(
+                                                                    text = if (isAr) {
+                                                                        "~${draft.activeVehicleEtaMinutes} د · ${"%.1f".format(draft.distanceKm)} كم"
+                                                                    } else {
+                                                                        "~${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = EmberOrangeGlow,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        IconButton(
+                                                            onClick = { viewModel.startMapPick(MapPickTarget.DROPOFF) },
+                                                            modifier = Modifier.testTag("dropoff_map_pin_btn")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.AddLocationAlt,
+                                                                contentDescription = if (isAr) "تحديد الوجهة على الخريطة" else "Pick drop-off on map",
+                                                                tint = EmberOrangeGlow,
+                                                                modifier = Modifier.size(18.dp)
                                                             )
                                                         }
                                                     }
@@ -838,7 +877,7 @@ fun EmberAppShell(
                                                         imageVector = Icons.Rounded.SwapVert,
                                                         contentDescription = if (isAr) "تبديل الاتجاه" else "Swap pickup and drop-off",
                                                         tint = EmberOrangeGlow,
-                                                        modifier = Modifier.size(22.dp)
+                                                        modifier = Modifier.size(20.dp)
                                                     )
                                                 }
                                             }
@@ -871,7 +910,7 @@ fun EmberAppShell(
                                     Column(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(end = 12.dp, bottom = 30.dp),
+                                            .padding(end = 10.dp, bottom = 22.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Surface(
@@ -955,6 +994,14 @@ fun EmberAppShell(
 
                                 // Interactive tap-on-map picker banner
                                 if (mapPickTarget != MapPickTarget.NONE) {
+                                    val isAr = appLanguage.isRtl
+                                    val bannerLabel = when (mapPickTarget) {
+                                        MapPickTarget.PICKUP -> strings.tapMapPickup
+                                        MapPickTarget.DROPOFF -> strings.tapMapDropoff
+                                        MapPickTarget.HOME -> if (isAr) "اضغط على الخريطة لتحديد مكان البيت" else "Tap anywhere on the map for Home"
+                                        MapPickTarget.WORK -> if (isAr) "اضغط على الخريطة لتحديد مكان الشغل" else "Tap anywhere on the map for Work"
+                                        MapPickTarget.NONE -> ""
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
                                         color = CoalCard.copy(alpha = 0.96f),
@@ -970,7 +1017,7 @@ fun EmberAppShell(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = if (mapPickTarget == MapPickTarget.PICKUP) strings.tapMapPickup else strings.tapMapDropoff,
+                                                text = bannerLabel,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = EmberOrangeGlow,
                                                 modifier = Modifier.weight(1f, fill = false)
@@ -1026,6 +1073,8 @@ fun EmberAppShell(
                                         onClearPlaceSearch = viewModel::clearPlaceSearch,
                                         onPickOnMap = viewModel::startMapPick,
                                         onUseCurrentLocationAsPickup = { viewModel.useCurrentLocationAsPickup(appLanguage.code) },
+                                        onUseCurrentLocationAsHome = { viewModel.useCurrentLocationAsSavedPlace(isHome = true, languageCode = appLanguage.code) },
+                                        onUseCurrentLocationAsWork = { viewModel.useCurrentLocationAsSavedPlace(isHome = false, languageCode = appLanguage.code) },
                                         onAdjustDraftFare = viewModel::adjustDraftFare,
                                         onToggleAutoAccept = viewModel::toggleAutoAcceptOffer,
                                         onUpdateDraftNote = viewModel::updateDraftNote,
@@ -1112,14 +1161,14 @@ fun EmberAppShell(
                             Column(modifier = Modifier.fillMaxSize()) {
                                 mapContent(
                                     Modifier
-                                        .weight(if (hasFloatingOffers) 0.68f else 0.46f)
+                                        .weight(if (hasFloatingOffers) 0.68f else 0.56f)
                                         .fillMaxWidth()
                                 )
                                 sheetContent(
                                     Modifier
-                                        .weight(if (hasFloatingOffers) 0.32f else 0.54f)
+                                        .weight(if (hasFloatingOffers) 0.32f else 0.44f)
                                         .fillMaxWidth()
-                                        .heightIn(min = if (hasFloatingOffers) 170.dp else 260.dp)
+                                        .heightIn(min = if (hasFloatingOffers) 170.dp else 240.dp)
                                 )
                             }
                         }
@@ -1209,6 +1258,9 @@ fun EmberAppShell(
                             onDeleteUser = viewModel::deleteUserAccount,
                             onGrantSubscription = viewModel::grantCaptainSubscriptionMonth,
                             onExtendSubscriptionDays = viewModel::extendCaptainSubscriptionDays,
+                            onReduceSubscriptionDays = viewModel::reduceCaptainSubscriptionDays,
+                            onSetSubscriptionExempt = viewModel::setCaptainSubscriptionExempt,
+                            onToggleSubscriptionActive = viewModel::toggleCaptainSubscriptionActive,
                             onRevokeSubscription = viewModel::revokeCaptainSubscription,
                             onSendNotification = viewModel::sendAdminNotification,
                             onDeleteNotification = viewModel::deleteAdminNotification,
@@ -1228,7 +1280,13 @@ fun EmberAppShell(
             alertText.contains("خارج") || alertText.contains("برا") || alertText.contains("outside", ignoreCase = true) ||
                 alertText.contains("غير متاح") || alertText.contains("could not", ignoreCase = true) ||
                 alertText.contains("error", ignoreCase = true) || alertText.contains("failed", ignoreCase = true) ||
-                alertText.contains("expired", ignoreCase = true) || alertText.contains("انتهت")
+                alertText.contains("expired", ignoreCase = true) || alertText.contains("انتهت") ||
+                alertText.contains("النت") || alertText.contains("مقطوع") || alertText.contains("قطع") ||
+                alertText.contains("اتصال") || alertText.contains("إيقاف") || alertText.contains("انقطع") ||
+                alertText.contains("network", ignoreCase = true) || alertText.contains("internet", ignoreCase = true) ||
+                alertText.contains("disconnected", ignoreCase = true) || alertText.contains("offline", ignoreCase = true) ||
+                alertText.contains("stopped", ignoreCase = true) || alertText.contains("timeout", ignoreCase = true) ||
+                alertText.contains("timed out", ignoreCase = true) || alertText.contains("cancelled", ignoreCase = true)
             )
         val isSuccessAlert = alertText != null && !isErrorAlert && (
             alertText.contains("تم ") || alertText.contains("saved", ignoreCase = true) ||
@@ -1442,6 +1500,56 @@ fun EmberAppShell(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(if (isAr) "إلغاء" else "Later", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (pendingQuickMapTap != null) {
+        val isAr = appLanguage.isRtl
+        AlertDialog(
+            onDismissRequest = viewModel::dismissQuickMapTap,
+            containerColor = CoalSurface,
+            title = {
+                Text(
+                    text = if (isAr) "تحديد الموقع على الخريطة" else "Use Tapped Map Location",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isAr) "عايز تحدد النقطة اللي ضغطت عليها دي كـ إيه؟" else "Choose whether this map point is your pickup or destination.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    EmberPrimaryButton(
+                        text = if (isAr) "نقطة الركوب (التحرك من هنا)" else "Set as Pickup",
+                        containerColor = SignalGreen,
+                        contentColor = Color.Black,
+                        testTag = "quick_tap_set_pickup",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.confirmQuickMapTap(MapPickTarget.PICKUP, appLanguage.code) }
+                    )
+                    EmberPrimaryButton(
+                        text = if (isAr) "الوجهة (التوجه إلى هنا)" else "Set as Drop-off",
+                        containerColor = EmberOrange,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        testTag = "quick_tap_set_dropoff",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.confirmQuickMapTap(MapPickTarget.DROPOFF, appLanguage.code) }
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissQuickMapTap,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(strings.cancel, color = TextSecondary)
                 }
             }
         )

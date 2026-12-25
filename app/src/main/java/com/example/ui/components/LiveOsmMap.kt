@@ -53,7 +53,9 @@ import java.io.File
 enum class MapPickTarget {
     NONE,
     PICKUP,
-    DROPOFF
+    DROPOFF,
+    HOME,
+    WORK
 }
 
 private object CargoTileSources {
@@ -87,6 +89,7 @@ fun LiveOsmMap(
     userLocation: LatLng = GeoHash.DEFAULT_CITY_CENTER,
     useDarkTiles: Boolean = true,
     pickTarget: MapPickTarget = MapPickTarget.NONE,
+    canQuickTapMap: Boolean = false,
     fitTrigger: Int = 0,
     recenterTrigger: Int = 0,
     onMapTap: (LatLng) -> Unit = {},
@@ -96,6 +99,7 @@ fun LiveOsmMap(
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnMapTap by rememberUpdatedState(onMapTap)
     val currentPickTarget by rememberUpdatedState(pickTarget)
+    val currentCanQuickTapMap by rememberUpdatedState(canQuickTapMap)
 
     // Configure osmdroid cache inside app cacheDir (zero storage permission required)
     remember(context) {
@@ -144,18 +148,18 @@ fun LiveOsmMap(
                     ServiceArea.MAP_SCROLL_MIN_LNG
                 )
             )
-            controller.setZoom(13.0)
+            controller.setZoom(14.2)
             val initialCenter = if (ServiceArea.contains(userLocation)) userLocation else ServiceArea.PRIMARY_HUB
             controller.setCenter(GeoPoint(initialCenter.lat, initialCenter.lng))
             setBackgroundColor(android.graphics.Color.parseColor("#0E1014"))
         }
     }
 
-    // Map tap listener overlay
+    // Map tap listener overlay (works both in explicit Pick mode and via direct tap on map in Rider idle mode)
     val eventsOverlay = remember {
         MapEventsOverlay(object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                if (p != null && currentPickTarget != MapPickTarget.NONE) {
+                if (p != null && (currentPickTarget != MapPickTarget.NONE || currentCanQuickTapMap)) {
                     currentOnMapTap(LatLng(p.latitude, p.longitude))
                     return true
                 }
@@ -438,16 +442,16 @@ private fun fitPointsOnMap(map: MapView, points: List<LatLng>, fallback: LatLng)
     val latSpan = (maxLat - minLat).coerceAtLeast(0.004)
     val lngSpan = (maxLng - minLng).coerceAtLeast(0.004)
     val box = BoundingBox(
-        (maxLat + latSpan * 0.22).coerceAtMost(85.0),
-        (maxLng + lngSpan * 0.22).coerceAtMost(180.0),
-        (minLat - latSpan * 0.22).coerceAtLeast(-85.0),
-        (minLng - lngSpan * 0.22).coerceAtLeast(-180.0)
+        (maxLat + latSpan * 0.15).coerceAtMost(85.0),
+        (maxLng + lngSpan * 0.15).coerceAtMost(180.0),
+        (minLat - latSpan * 0.15).coerceAtLeast(-85.0),
+        (minLng - lngSpan * 0.15).coerceAtLeast(-180.0)
     )
     map.post {
         try {
-            map.zoomToBoundingBox(box, true, 72)
+            map.zoomToBoundingBox(box, true, 48)
         } catch (_: Exception) {
-            map.controller.animateTo(GeoPoint((minLat + maxLat) / 2.0, (minLng + maxLng) / 2.0), 13.5, 400L)
+            map.controller.animateTo(GeoPoint((minLat + maxLat) / 2.0, (minLng + maxLng) / 2.0), 14.0, 400L)
         }
     }
 }

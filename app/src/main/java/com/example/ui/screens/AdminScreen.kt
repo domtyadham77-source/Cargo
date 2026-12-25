@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateColorAsState
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,27 +26,33 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AttachMoney
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TwoWheeler
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -56,11 +62,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.data.AdminNotification
 import com.example.data.AppReleaseConfig
 import com.example.data.AppReview
@@ -108,20 +117,13 @@ import com.example.ui.theme.TextSecondary
 import kotlin.math.round
 
 private enum class AdminSection {
-    PRICING,
     CAPTAINS,
+    PRICING,
     RIDES,
     RECOVERY,
     ALERTS,
     RELEASES,
     REVIEWS
-}
-
-private enum class AccountFilter {
-    PENDING,
-    VERIFIED,
-    BANNED,
-    ALL
 }
 
 @Composable
@@ -142,6 +144,9 @@ fun AdminDashboardScreen(
     onDeleteUser: (userId: String) -> Unit = {},
     onGrantSubscription: (userId: String, currentUntilMillis: Long) -> Unit = { _, _ -> },
     onExtendSubscriptionDays: (userId: String, currentUntilMillis: Long, days: Int) -> Unit = { _, _, _ -> },
+    onReduceSubscriptionDays: (userId: String, currentUntilMillis: Long, days: Int) -> Unit = { _, _, _ -> },
+    onSetSubscriptionExempt: (userId: String, exempt: Boolean) -> Unit = { _, _ -> },
+    onToggleSubscriptionActive: (userId: String, activate: Boolean, currentUntilMillis: Long) -> Unit = { _, _, _ -> },
     onRevokeSubscription: (userId: String) -> Unit = {},
     onSendNotification: (targetUserId: String, targetName: String, title: String, body: String) -> Unit = { _, _, _, _ -> },
     onDeleteNotification: (notifId: String) -> Unit = {},
@@ -151,6 +156,9 @@ fun AdminDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(AdminSection.CAPTAINS) }
+    var selectedUserId by remember { mutableStateOf<String?>(null) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val isAr = LocalAppLanguage.current.isRtl
     val pendingResetCount = remember(passwordResetRequests) {
@@ -158,177 +166,281 @@ fun AdminDashboardScreen(
     }
 
     val captainsCount = remember(users) {
-        users.count { it.roleEnum == UserRole.DRIVER || it.verificationStatus != "NONE" || it.docsUploadedCount > 0L }
+        users.count { it.captainAccountEnabled }
     }
     val ridersCount = remember(users) {
-        users.count { it.roleEnum == UserRole.RIDER && it.verificationStatus == "NONE" }
+        users.count { !it.captainAccountEnabled }
     }
     val pendingCount = remember(users) { users.count { it.verificationStatus == "PENDING_REVIEW" } }
     val completedCount = remember(rides) { rides.count { it.statusEnum == RideStatus.COMPLETED } }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CoalVoid)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(EmberOrangeContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AdminPanelSettings,
-                        contentDescription = "Admin console",
-                        tint = EmberOrangeGlow,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = if (isAr) "أدمن كار جو" else strings.adminConsole,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (isAr) "إدارة الكباتن · الأسعار · الإشعارات · التقييمات" else strings.adminSub,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmberOrangeGlow,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            StatusPill(
-                text = strings.ownerBadge,
-                containerColor = SignalGreenContainer,
-                contentColor = SignalGreen
-            )
-        }
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
 
-        // KPI Summary Row: Captains, Riders, Pending Review, Completed Trips
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AdminKpiCard(if (isAr) "كباتن" else "Captains", "$captainsCount", EmberOrangeGlow, Modifier.weight(1f))
-            AdminKpiCard(if (isAr) "ركاب" else "Riders", "$ridersCount", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-            AdminKpiCard(if (isAr) "انتظار" else strings.kpiPending, "$pendingCount", if (pendingCount > 0) SignalAmber else TextSecondary, Modifier.weight(1f))
-            AdminKpiCard(if (isAr) "مكتملة" else strings.kpiDone, "$completedCount", SignalGreen, Modifier.weight(1f))
-        }
+    fun sectionTitle(section: AdminSection): String = when (section) {
+        AdminSection.CAPTAINS -> if (isAr) "إدارة الحسابات" else "Accounts"
+        AdminSection.PRICING -> strings.adminTabPricing
+        AdminSection.RIDES -> strings.adminTabRides
+        AdminSection.RECOVERY -> if (isAr) "أكواد الاستعادة" else "Recovery Codes"
+        AdminSection.ALERTS -> if (isAr) "الإشعارات" else "Push & Alerts"
+        AdminSection.RELEASES -> if (isAr) "التحديثات والإصدارات" else "Updates & Preview"
+        AdminSection.REVIEWS -> if (isAr) "تقييمات العملاء" else "Reviews"
+    }
 
-        // Scrollable Section Tabs
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            AdminSection.entries.forEach { section ->
-                val selected = activeSection == section
-                val bg by animateColorAsState(if (selected) EmberOrange else CoalCard, label = "admBg")
-                val fg by animateColorAsState(if (selected) MaterialTheme.colorScheme.onPrimary else TextSecondary, label = "admFg")
-                val sectionLabel = when (section) {
-                    AdminSection.PRICING -> strings.adminTabPricing
-                    AdminSection.CAPTAINS -> if (isAr) "الحسابات" else "Accounts"
-                    AdminSection.RIDES -> strings.adminTabRides
-                    AdminSection.RECOVERY -> {
-                        val base = if (isAr) "الاستعادة" else "Recovery"
-                        if (pendingResetCount > 0) "$base ($pendingResetCount)" else base
-                    }
-                    AdminSection.ALERTS -> if (isAr) "الإشعارات" else "Alerts"
-                    AdminSection.RELEASES -> if (isAr) "التحديثات" else "Updates"
-                    AdminSection.REVIEWS -> if (isAr) "تقييمات العملاء" else "Reviews"
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = bg,
-                    border = BorderStroke(1.dp, if (selected) EmberOrange else CoalBorder),
-                    onClick = { activeSection = section },
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = CoalSurface,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.width(300.dp)
+            ) {
+                Column(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("admin_tab_${section.name.lowercase()}")
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
+                    // Drawer Branded Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = sectionLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = fg,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(EmberOrangeContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = EmberOrangeGlow,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "لوحة تحكم الأدمن" else strings.adminConsole,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isAr) "$captainsCount كابتن · $ridersCount راكب" else "$captainsCount captains · $ridersCount riders",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmberOrangeGlow
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = CoalBorder,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+
+                    AdminSection.entries.forEach { section ->
+                        val selected = activeSection == section
+                        val icon = when (section) {
+                            AdminSection.CAPTAINS -> Icons.Rounded.People
+                            AdminSection.PRICING -> Icons.Rounded.AttachMoney
+                            AdminSection.RIDES -> Icons.Rounded.DirectionsCar
+                            AdminSection.RECOVERY -> Icons.Rounded.Key
+                            AdminSection.ALERTS -> Icons.Rounded.NotificationsActive
+                            AdminSection.RELEASES -> Icons.Rounded.SystemUpdate
+                            AdminSection.REVIEWS -> Icons.Rounded.RateReview
+                        }
+                        val badgeCount = when (section) {
+                            AdminSection.CAPTAINS -> pendingCount
+                            AdminSection.RECOVERY -> pendingResetCount
+                            else -> 0
+                        }
+                        NavigationDrawerItem(
+                            label = {
+                                Text(
+                                    text = sectionTitle(section),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            selected = selected,
+                            onClick = {
+                                activeSection = section
+                                selectedUserId = null
+                                scope.launch { drawerState.close() }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            badge = if (badgeCount > 0) {
+                                {
+                                    StatusPill(
+                                        text = "$badgeCount",
+                                        containerColor = SignalAmberContainer,
+                                        contentColor = SignalAmber
+                                    )
+                                }
+                            } else null,
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = EmberOrangeContainer,
+                                selectedIconColor = EmberOrangeGlow,
+                                selectedTextColor = EmberOrangeGlow,
+                                unselectedContainerColor = Color.Transparent,
+                                unselectedIconColor = TextSecondary,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .heightIn(min = 52.dp)
+                                .testTag("admin_drawer_${section.name.lowercase()}")
                         )
                     }
                 }
             }
-        }
+        },
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CoalVoid)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header with Burger Menu Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = { scope.launch { drawerState.open() } },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CoalCard)
+                            .testTag("admin_burger_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = if (isAr) "قائمة الأدمن" else "Admin menu",
+                            tint = EmberOrangeGlow,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = sectionTitle(activeSection),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isAr) "اضغط ☰ للتبديل بين كل صلاحيات الأدمن" else "Tap ☰ for all Admin controls",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                StatusPill(
+                    text = strings.ownerBadge,
+                    containerColor = SignalGreenContainer,
+                    contentColor = SignalGreen
+                )
+            }
 
-        when (activeSection) {
-            AdminSection.PRICING -> PricingEditorSection(
-                config = pricingConfig,
-                isBusy = isBusy,
-                onSave = onSavePricing,
-                modifier = Modifier.weight(1f)
-            )
-            AdminSection.CAPTAINS -> AccountModerationSection(
-                users = users,
-                currencyLabel = pricingConfig.currencyLabel,
-                isBusy = isBusy,
-                onUpdateVerification = onUpdateVerification,
-                onBanUser = onBanUser,
-                onDeleteUser = onDeleteUser,
-                onGrantSubscription = onGrantSubscription,
-                onExtendSubscriptionDays = onExtendSubscriptionDays,
-                onRevokeSubscription = onRevokeSubscription,
-                modifier = Modifier.weight(1f)
-            )
-            AdminSection.RIDES -> AdminRidesSection(
-                rides = rides,
-                currencyLabel = pricingConfig.currencyLabel,
-                modifier = Modifier.weight(1f)
-            )
-            AdminSection.RECOVERY -> AdminRecoveryCodesSection(
-                users = users,
-                codes = recoveryCodes,
-                resetRequests = passwordResetRequests,
-                isBusy = isBusy,
-                onGenerateCode = onGenerateRecoveryCode,
-                onRevokeCode = onRevokeRecoveryCode,
-                modifier = Modifier.weight(1f)
-            )
-            AdminSection.ALERTS -> AdminAlertsSection(
-                users = users,
-                sentNotifications = sentNotifications,
-                isBusy = isBusy,
-                onSendNotification = onSendNotification,
-                onDeleteNotification = onDeleteNotification,
-                modifier = Modifier.weight(1f)
-            )
-            AdminSection.RELEASES -> AdminReleasesSection(
-                config = releaseConfig,
-                fcmTokenSynced = fcmTokenSynced,
-                isBusy = isBusy,
-                onSaveReleaseConfig = onSaveReleaseConfig,
-                modifier = Modifier.weight(1f)
-            )
-            AdminSection.REVIEWS -> AdminReviewsSection(
-                reviews = reviews,
-                modifier = Modifier.weight(1f)
-            )
+            // KPI Summary Row (hidden when inside an individual User Profile for clean focus)
+            if (!(activeSection == AdminSection.CAPTAINS && !selectedUserId.isNullOrBlank())) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminKpiCard(if (isAr) "كباتن" else "Captains", "$captainsCount", EmberOrangeGlow, Modifier.weight(1f))
+                    AdminKpiCard(if (isAr) "ركاب" else "Riders", "$ridersCount", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                    AdminKpiCard(if (isAr) "انتظار" else strings.kpiPending, "$pendingCount", if (pendingCount > 0) SignalAmber else TextSecondary, Modifier.weight(1f))
+                    AdminKpiCard(if (isAr) "مكتملة" else strings.kpiDone, "$completedCount", SignalGreen, Modifier.weight(1f))
+                }
+            }
+
+            when (activeSection) {
+                AdminSection.PRICING -> PricingEditorSection(
+                    config = pricingConfig,
+                    isBusy = isBusy,
+                    onSave = onSavePricing,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminSection.CAPTAINS -> AdminUserManagementSection(
+                    users = users,
+                    recoveryCodes = recoveryCodes,
+                    pricingConfig = pricingConfig,
+                    isBusy = isBusy,
+                    selectedUserId = selectedUserId,
+                    onSelectUser = { selectedUserId = it },
+                    onUpdateVerification = onUpdateVerification,
+                    onBanUser = onBanUser,
+                    onDeleteUser = onDeleteUser,
+                    onExtendSubscriptionDays = onExtendSubscriptionDays,
+                    onReduceSubscriptionDays = onReduceSubscriptionDays,
+                    onSetSubscriptionExempt = onSetSubscriptionExempt,
+                    onToggleSubscriptionActive = onToggleSubscriptionActive,
+                    onSendNotification = onSendNotification,
+                    onGenerateRecoveryCode = onGenerateRecoveryCode,
+                    onRevokeRecoveryCode = onRevokeRecoveryCode,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminSection.RIDES -> AdminRidesSection(
+                    rides = rides,
+                    currencyLabel = pricingConfig.currencyLabel,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminSection.RECOVERY -> AdminRecoveryCodesSection(
+                    users = users,
+                    codes = recoveryCodes,
+                    resetRequests = passwordResetRequests,
+                    isBusy = isBusy,
+                    onGenerateCode = onGenerateRecoveryCode,
+                    onRevokeCode = onRevokeRecoveryCode,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminSection.ALERTS -> AdminAlertsSection(
+                    users = users,
+                    sentNotifications = sentNotifications,
+                    isBusy = isBusy,
+                    onSendNotification = onSendNotification,
+                    onDeleteNotification = onDeleteNotification,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminSection.RELEASES -> AdminReleasesSection(
+                    config = releaseConfig,
+                    fcmTokenSynced = fcmTokenSynced,
+                    isBusy = isBusy,
+                    onSaveReleaseConfig = onSaveReleaseConfig,
+                    modifier = Modifier.weight(1f)
+                )
+                AdminSection.REVIEWS -> AdminReviewsSection(
+                    reviews = reviews,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -695,306 +807,7 @@ private fun PricingEditorSection(
     }
 }
 
-@Composable
-private fun AccountModerationSection(
-    users: List<UserProfile>,
-    currencyLabel: String,
-    isBusy: Boolean,
-    onUpdateVerification: (userId: String, status: String) -> Unit,
-    onBanUser: (userId: String, days: Int, reason: String) -> Unit,
-    onDeleteUser: (userId: String) -> Unit,
-    onGrantSubscription: (userId: String, currentUntilMillis: Long) -> Unit,
-    onExtendSubscriptionDays: (userId: String, currentUntilMillis: Long, days: Int) -> Unit,
-    onRevokeSubscription: (userId: String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val strings = LocalAppStrings.current
-    val isAr = LocalAppLanguage.current.isRtl
-    var filter by remember { mutableStateOf(AccountFilter.PENDING) }
-    var userToDelete by remember { mutableStateOf<UserProfile?>(null) }
 
-    val filtered = remember(users, filter) {
-        when (filter) {
-            AccountFilter.PENDING -> users.filter { it.verificationStatus == "PENDING_REVIEW" }
-            AccountFilter.VERIFIED -> users.filter { it.verificationStatus == "VERIFIED" }
-            AccountFilter.BANNED -> users.filter { it.isCurrentlyBanned || it.accountDisabled }
-            AccountFilter.ALL -> users
-        }
-    }
-
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AccountFilter.entries.forEach { chip ->
-                val active = filter == chip
-                val label = when (chip) {
-                    AccountFilter.PENDING -> if (isAr) "انتظار" else "Pending"
-                    AccountFilter.VERIFIED -> if (isAr) "موثّق" else "Verified"
-                    AccountFilter.BANNED -> if (isAr) "محظور" else "Banned"
-                    AccountFilter.ALL -> if (isAr) "الكل" else "All"
-                }
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (active) EmberOrangeContainer else CoalCard,
-                    border = BorderStroke(1.dp, if (active) EmberOrange else CoalBorder),
-                    onClick = { filter = chip },
-                    modifier = Modifier.heightIn(min = 48.dp).weight(1f)
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = if (active) EmberOrangeGlow else TextSecondary, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = CoalCard,
-                border = BorderStroke(1.dp, CoalBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(34.dp))
-                    Spacer(Modifier.height(8.dp))
-                    Text(strings.emptyFilter, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-                items(filtered, key = { it.userId.ifBlank { it.id } }) { user ->
-                    val targetId = user.userId.ifBlank { user.id }
-                    val statusMeta = when {
-                        user.isCurrentlyBanned || user.accountDisabled -> Triple(if (isAr) "محظور" else "Banned", SignalRedContainer, SignalRed)
-                        user.verificationStatus == "VERIFIED" -> Triple(strings.statusVerified, SignalGreenContainer, SignalGreen)
-                        user.verificationStatus == "PENDING_REVIEW" -> Triple(strings.statusPending, SignalAmberContainer, SignalAmber)
-                        user.verificationStatus == "REJECTED" -> Triple(strings.statusRejected, SignalRedContainer, SignalRed)
-                        else -> Triple(if (isAr) "راكب" else "Rider", CoalElevated, TextSecondary)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = CoalCard,
-                        border = BorderStroke(1.dp, if (user.isCurrentlyBanned) SignalRed.copy(alpha = 0.55f) else CoalBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(user.displayName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val vt = if (isAr) user.vehicleTypeEnum.labelAr else user.vehicleTypeEnum.labelEn
-                                    Text(
-                                        text = "${user.preferredRole} · $vt · ${user.docsUploadedCount}/5 · ★${"%.1f".format(user.ratingAvg)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                StatusPill(statusMeta.first, statusMeta.second, statusMeta.third)
-                            }
-                            if (user.mobileNumber.isNotBlank() || user.vehicleMakeModel.isNotBlank() || user.walletNumber.isNotBlank() || user.vehiclePhotoData.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (user.vehiclePhotoData.isNotBlank()) {
-                                        VehiclePhotoThumb(
-                                            vehiclePhotoData = user.vehiclePhotoData,
-                                            vehicleType = user.vehicleTypeEnum,
-                                            width = 62.dp,
-                                            height = 42.dp
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = if (user.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
-                                                contentDescription = null,
-                                                tint = EmberOrangeGlow,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = listOf(user.mobileNumber, user.vehicleSummary, user.vehiclePlate).filter { it.isNotBlank() }.joinToString(" · "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (user.walletNumber.isNotBlank()) {
-                                            Text(
-                                                text = if (isAr) "محفظة/إنستاباي: ${user.walletNumber}" else "Wallet: ${user.walletNumber}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = EmberOrangeGlow,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (user.cancellationCount > 0L) {
-                                            Text(
-                                                text = if (isAr) "إلغاءات مسجلة: ${user.cancellationCount}" else "Cancellations: ${user.cancellationCount}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SignalRed,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Captain Verification Row
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                EmberPrimaryButton(
-                                    text = strings.approve,
-                                    enabled = !isBusy,
-                                    containerColor = SignalGreen,
-                                    contentColor = Color(0xFF062511),
-                                    testTag = "admin_approve_$targetId",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onUpdateVerification(targetId, "VERIFIED") }
-                                )
-                                EmberOutlinedButton(
-                                    text = strings.reject,
-                                    enabled = !isBusy,
-                                    accentColor = SignalRed,
-                                    testTag = "admin_reject_$targetId",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onUpdateVerification(targetId, "REJECTED") }
-                                )
-                            }
-
-                            // Subscription Control Row (+7d / +30d / End)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val subDays = if (user.hasActiveSubscription) {
-                                    ((user.subscriptionActiveUntilMillis - System.currentTimeMillis()) / (24L * 3600L * 1000L)).coerceAtLeast(1L)
-                                } else 0L
-                                Text(
-                                    text = if (subDays > 0) (if (isAr) "اشتراك: $subDays يوم" else "Sub: ${subDays}d")
-                                    else (if (isAr) "بدون اشتراك" else "No sub"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (subDays > 0) SignalGreen else TextSecondary
-                                )
-                                EmberOutlinedButton(
-                                    text = if (isAr) "+7 يوم" else "+7d",
-                                    enabled = !isBusy,
-                                    accentColor = SignalGreen,
-                                    testTag = "admin_sub_add7_$targetId",
-                                    onClick = { onExtendSubscriptionDays(targetId, user.subscriptionActiveUntilMillis, 7) }
-                                )
-                                EmberOutlinedButton(
-                                    text = if (isAr) "+30 يوم" else "+30d",
-                                    enabled = !isBusy,
-                                    accentColor = SignalGreen,
-                                    testTag = "admin_sub_add_$targetId",
-                                    onClick = { onGrantSubscription(targetId, user.subscriptionActiveUntilMillis) }
-                                )
-                                if (subDays > 0) {
-                                    EmberOutlinedButton(
-                                        text = if (isAr) "إنهاء" else "End",
-                                        enabled = !isBusy,
-                                        accentColor = SignalAmber,
-                                        testTag = "admin_sub_end_$targetId",
-                                        onClick = { onRevokeSubscription(targetId) }
-                                    )
-                                }
-                            }
-
-                            // Ban (1 Day / 1 Week / 1 Month / Unban) + Delete Row
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (user.isCurrentlyBanned) {
-                                    EmberOutlinedButton(
-                                        text = if (isAr) "فك الحظر" else "Unban",
-                                        enabled = !isBusy,
-                                        accentColor = SignalGreen,
-                                        testTag = "admin_unban_$targetId",
-                                        onClick = { onBanUser(targetId, 0, "") }
-                                    )
-                                } else {
-                                    EmberOutlinedButton(
-                                        text = if (isAr) "حظر يوم" else "Ban 1d",
-                                        enabled = !isBusy,
-                                        accentColor = SignalAmber,
-                                        testTag = "admin_ban_1d_$targetId",
-                                        onClick = { onBanUser(targetId, 1, "Admin 1-day suspension") }
-                                    )
-                                    EmberOutlinedButton(
-                                        text = if (isAr) "حظر أسبوع" else "Ban 7d",
-                                        enabled = !isBusy,
-                                        accentColor = SignalAmber,
-                                        testTag = "admin_ban_7d_$targetId",
-                                        onClick = { onBanUser(targetId, 7, "Admin 7-day suspension") }
-                                    )
-                                    EmberOutlinedButton(
-                                        text = if (isAr) "حظر شهر" else "Ban 30d",
-                                        enabled = !isBusy,
-                                        accentColor = SignalRed,
-                                        testTag = "admin_ban_30d_$targetId",
-                                        onClick = { onBanUser(targetId, 30, "Admin 30-day suspension") }
-                                    )
-                                }
-                                EmberOutlinedButton(
-                                    text = if (isAr) "حذف" else "Delete",
-                                    enabled = !isBusy,
-                                    accentColor = SignalRed,
-                                    testTag = "admin_delete_$targetId",
-                                    onClick = { userToDelete = user }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    val pendingDelete = userToDelete
-    if (pendingDelete != null) {
-        AlertDialog(
-            onDismissRequest = { userToDelete = null },
-            containerColor = CoalSurface,
-            title = {
-                Text(if (isAr) "حذف الحساب؟" else "Delete account?", color = MaterialTheme.colorScheme.onSurface)
-            },
-            text = {
-                Text(
-                    if (isAr) "هيتم حذف بيانات حساب (${pendingDelete.displayName}) وتعطيله داخل التطبيق. متأكد؟"
-                    else "This disables and removes (${pendingDelete.displayName})'s profile from Cargo. Continue?",
-                    color = TextSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteUser(pendingDelete.userId.ifBlank { pendingDelete.id })
-                        userToDelete = null
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text(if (isAr) "تأكيد الحذف" else "Delete", color = SignalRed, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { userToDelete = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (isAr) "إلغاء" else "Cancel", color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        )
-    }
-}
 
 @Composable
 private fun AdminAlertsSection(

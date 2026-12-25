@@ -11,6 +11,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.TransactionOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,9 @@ class EmberRepository(private val db: FirebaseFirestore) {
     )
 
     private val auth = Firebase.auth
+
+    private val strictOnlineTxOptions: TransactionOptions =
+        TransactionOptions.Builder().setMaxAttempts(1).build()
 
     private fun requireUserId(): String =
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -90,6 +94,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         return try {
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
+            val cleanEmail = auth.currentUser?.email.orEmpty().trim().take(120)
             val cleanName = displayName.trim().take(80).ifBlank { "Cargo User" }
             val cleanMobile = mobileNumber.trim().take(24)
             val cleanWallet = walletNumber.trim().take(40)
@@ -103,6 +108,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 val payload = buildMap<String, Any?> {
                     put("userId", uid)
                     put("displayName", cleanName)
+                    if (cleanEmail.isNotEmpty()) put("email", cleanEmail)
                     put("photoUrl", photoUrl.trim().take(600))
                     if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
                     if (cleanWallet.isNotEmpty()) put("walletNumber", cleanWallet)
@@ -127,30 +133,37 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     put("updatedAt", FieldValue.serverTimestamp())
                 }.filterValues { it != null }
                 docRef.set(payload).await()
-            } else if (cleanMobile.isNotEmpty() || cleanWallet.isNotEmpty() || cleanMake.isNotEmpty() || cleanVehiclePhoto.isNotEmpty() || safeDocs > 0) {
-                val existingStatus = snap.getString("verificationStatus").orEmpty()
-                val alreadyVerified = existingStatus == "VERIFIED"
-                val updates = buildMap<String, Any?> {
-                    if (cleanName.isNotBlank() && cleanName != "Cargo User") put("displayName", cleanName)
-                    if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
-                    if (cleanWallet.isNotEmpty()) put("walletNumber", cleanWallet)
-                    put("preferredRole", initialRole.name)
-                    put("vehicleType", vehicleType.name)
-                    if (initialRole == UserRole.RIDER) put("hasRiderAccount", true)
-                    if (initialRole == UserRole.DRIVER || safeDocs > 0) put("hasCaptainAccount", true)
-                    if (cleanMake.isNotEmpty()) put("vehicleMakeModel", cleanMake)
-                    if (cleanColor.isNotEmpty()) put("vehicleColor", cleanColor)
-                    if (cleanPlate.isNotEmpty()) put("vehiclePlate", cleanPlate)
-                    if (cleanVehiclePhoto.isNotEmpty()) put("vehiclePhotoData", cleanVehiclePhoto)
-                    if (safeDocs > 0) {
-                        if (!alreadyVerified) {
-                            put("verificationStatus", "PENDING_REVIEW")
+            } else {
+                val hasPendingUpdates = cleanMobile.isNotEmpty() || cleanWallet.isNotEmpty() || cleanMake.isNotEmpty() || cleanVehiclePhoto.isNotEmpty() || safeDocs > 0
+                val needsEmailSync = cleanEmail.isNotEmpty() && snap.getString("email").orEmpty() != cleanEmail
+                if (hasPendingUpdates || needsEmailSync) {
+                    val existingStatus = snap.getString("verificationStatus").orEmpty()
+                    val alreadyVerified = existingStatus == "VERIFIED"
+                    val updates = buildMap<String, Any?> {
+                        if (needsEmailSync) put("email", cleanEmail)
+                        if (hasPendingUpdates) {
+                            if (cleanName.isNotBlank() && cleanName != "Cargo User") put("displayName", cleanName)
+                            if (cleanMobile.isNotEmpty()) put("mobileNumber", cleanMobile)
+                            if (cleanWallet.isNotEmpty()) put("walletNumber", cleanWallet)
+                            put("preferredRole", initialRole.name)
+                            put("vehicleType", vehicleType.name)
+                            if (initialRole == UserRole.RIDER) put("hasRiderAccount", true)
+                            if (initialRole == UserRole.DRIVER || safeDocs > 0) put("hasCaptainAccount", true)
+                            if (cleanMake.isNotEmpty()) put("vehicleMakeModel", cleanMake)
+                            if (cleanColor.isNotEmpty()) put("vehicleColor", cleanColor)
+                            if (cleanPlate.isNotEmpty()) put("vehiclePlate", cleanPlate)
+                            if (cleanVehiclePhoto.isNotEmpty()) put("vehiclePhotoData", cleanVehiclePhoto)
+                            if (safeDocs > 0) {
+                                if (!alreadyVerified) {
+                                    put("verificationStatus", "PENDING_REVIEW")
+                                }
+                                put("docsUploadedCount", safeDocs.toLong())
+                            }
                         }
-                        put("docsUploadedCount", safeDocs.toLong())
-                    }
-                    put("updatedAt", FieldValue.serverTimestamp())
-                }.filterValues { it != null }
-                docRef.update(updates).await()
+                        put("updatedAt", FieldValue.serverTimestamp())
+                    }.filterValues { it != null }
+                    docRef.update(updates).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -468,7 +481,10 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 put("updatedAt", FieldValue.serverTimestamp())
             }.filterValues { it != null }
 
-            docRef.set(payload).await()
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                txn.set(docRef, payload)
+                docRef.id
+            }.await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -481,13 +497,22 @@ class EmberRepository(private val db: FirebaseFirestore) {
     suspend fun updateOpenRideFare(rideId: String, newFare: Double): Result<Unit> {
         requireUserId()
         val path = "rides/$rideId"
+        val rideRef = db.collection("rides").document(rideId)
         return try {
-            db.collection("rides").document(rideId).update(
-                mapOf(
-                    "riderOfferFare" to newFare.coerceIn(1.0, 10000.0),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                val snap = txn.get(rideRef)
+                val currentStatus = RideStatus.fromRaw(snap.getString("status"))
+                if (!snap.exists() || !RideStateMachine.canEditFare(currentStatus)) {
+                    throw IllegalStateException("This ride is no longer open for fare updates.")
+                }
+                txn.update(
+                    rideRef,
+                    mapOf(
+                        "riderOfferFare" to newFare.coerceIn(1.0, 10000.0),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -505,39 +530,57 @@ class EmberRepository(private val db: FirebaseFirestore) {
     ): Result<Unit> {
         val uid = requireUserId()
         val path = "rides/$rideId"
+        val rideRef = db.collection("rides").document(rideId)
         val cleanReason = reason.trim().take(240).ifBlank { "Cancelled by user" }
         val cleanName = cancelledByName.trim().take(80).ifBlank { "User" }
         return try {
-            db.collection("rides").document(rideId).update(
-                mapOf(
-                    "status" to RideStatus.CANCELLED.name,
-                    "cancelReason" to cleanReason,
-                    "cancelledByName" to cleanName,
-                    "cancelledByRole" to cancelledByRole.name,
-                    "cancelledById" to uid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            runCatching {
-                val userRef = db.collection("users").document(uid)
-                db.runTransaction { txn ->
-                    val snap = txn.get(userRef)
-                    if (!snap.exists()) return@runTransaction
-                    val prev = (snap.get("cancellationCount") as? Number)?.toLong() ?: 0L
-                    txn.update(
-                        userRef,
-                        mapOf(
-                            "cancellationCount" to prev + 1L,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                val snap = txn.get(rideRef)
+                val currentStatus = RideStatus.fromRaw(snap.getString("status"))
+                if (!snap.exists() || !RideStateMachine.canCancel(currentStatus)) {
+                    throw IllegalStateException("This ride cannot be cancelled at stage: ${currentStatus.label}.")
+                }
+                txn.update(
+                    rideRef,
+                    mapOf(
+                        "status" to RideStatus.CANCELLED.name,
+                        "cancelReason" to cleanReason,
+                        "cancelledByName" to cleanName,
+                        "cancelledByRole" to cancelledByRole.name,
+                        "cancelledById" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                }.await()
-            }
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementOwnCancellationCount(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val userRef = db.collection("users").document(uid)
+        return try {
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                val snap = txn.get(userRef)
+                if (!snap.exists()) return@runTransaction
+                val prev = (snap.get("cancellationCount") as? Number)?.toLong() ?: 0L
+                txn.update(
+                    userRef,
+                    mapOf(
+                        "cancellationCount" to prev + 1L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -590,7 +633,15 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 }
                 put("updatedAt", FieldValue.serverTimestamp())
             }.filterValues { it != null }
-            db.collection("rides").document(rideId).update(updates).await()
+            val rideRef = db.collection("rides").document(rideId)
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                val snap = txn.get(rideRef)
+                val currentStatus = RideStatus.fromRaw(snap.getString("status"))
+                if (!snap.exists() || !RideStateMachine.canAdvanceDriver(currentStatus, nextStatus)) {
+                    throw IllegalStateException("Invalid trip state transition: ${currentStatus.label} -> ${nextStatus.label}")
+                }
+                txn.update(rideRef, updates)
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -693,7 +744,6 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     IllegalStateException("This ride requires a ${ride.vehicleTypeEnum.labelEn} captain.")
                 )
             }
-            val existing = offerRef.get().await()
             val straightDist = GeoHash.haversineKm(driverLocation, LatLng(ride.pickupLat, ride.pickupLng))
                 .coerceIn(0.0, 100.0)
             val distToPickup = GeoHash.estimateRoadKm(straightDist)
@@ -704,55 +754,43 @@ class EmberRepository(private val db: FirebaseFirestore) {
             val safeSummary = profile.vehicleSummary.trim()
                 .ifBlank { profile.vehicleTypeEnum.labelEn }
                 .take(80)
-            if (existing.exists()) {
-                val updates = buildMap<String, Any?> {
-                    put("driverName", profile.displayName.trim().take(80).ifBlank { "Driver" })
-                    if (profile.photoUrl.isNotBlank()) put("driverPhotoUrl", profile.photoUrl.take(600))
-                    if (profile.mobileNumber.isNotBlank()) put("driverPhone", profile.mobileNumber.trim().take(24))
-                    if (profile.walletNumber.isNotBlank()) put("driverWalletNumber", profile.walletNumber.trim().take(40))
-                    put("vehicleType", profile.vehicleTypeEnum.name)
-                    put("vehicleSummary", safeSummary)
-                    put("vehicleColor", profile.vehicleColor.trim().take(30))
-                    put("vehiclePlate", profile.vehiclePlate.trim().uppercase().take(20).ifBlank { "EMB-100" })
-                    if (profile.vehiclePhotoData.isNotBlank()) put("vehiclePhotoData", profile.vehiclePhotoData.take(40_000))
-                    put("driverRating", profile.ratingAvg.coerceIn(0.0, 5.0))
-                    put("driverRatingCount", profile.ratingCount.coerceAtLeast(0L))
-                    put("driverTripsCount", profile.totalTrips.coerceAtLeast(0L))
-                    put("offerPrice", safePrice)
-                    put("etaMinutes", etaMins)
-                    put("distanceToPickupKm", kotlin.math.round(distToPickup * 10.0) / 10.0)
-                    put("expiresAtMillis", expiresAt)
-                    put("status", OfferStatus.PENDING.name)
-                    put("updatedAt", FieldValue.serverTimestamp())
-                }.filterValues { it != null }
-                offerRef.update(updates).await()
-            } else {
-                val payload = buildMap<String, Any?> {
-                    put("rideId", ride.id)
-                    put("riderId", ride.riderId)
-                    put("driverId", uid)
-                    put("driverName", profile.displayName.trim().take(80).ifBlank { "Driver" })
-                    if (profile.photoUrl.isNotBlank()) put("driverPhotoUrl", profile.photoUrl.take(600))
-                    if (profile.mobileNumber.isNotBlank()) put("driverPhone", profile.mobileNumber.trim().take(24))
-                    if (profile.walletNumber.isNotBlank()) put("driverWalletNumber", profile.walletNumber.trim().take(40))
-                    put("vehicleType", profile.vehicleTypeEnum.name)
-                    put("vehicleSummary", safeSummary)
-                    put("vehicleColor", profile.vehicleColor.trim().take(30))
-                    put("vehiclePlate", profile.vehiclePlate.trim().uppercase().take(20).ifBlank { "EMB-100" })
-                    if (profile.vehiclePhotoData.isNotBlank()) put("vehiclePhotoData", profile.vehiclePhotoData.take(40_000))
-                    put("driverRating", profile.ratingAvg.coerceIn(0.0, 5.0))
-                    put("driverRatingCount", profile.ratingCount.coerceAtLeast(0L))
-                    put("driverTripsCount", profile.totalTrips.coerceAtLeast(0L))
-                    put("offerPrice", safePrice)
-                    put("etaMinutes", etaMins)
-                    put("distanceToPickupKm", kotlin.math.round(distToPickup * 10.0) / 10.0)
-                    put("expiresAtMillis", expiresAt)
-                    put("status", OfferStatus.PENDING.name)
-                    put("createdAt", FieldValue.serverTimestamp())
-                    put("updatedAt", FieldValue.serverTimestamp())
-                }.filterValues { it != null }
-                offerRef.set(payload).await()
-            }
+            val updates = buildMap<String, Any?> {
+                put("driverName", profile.displayName.trim().take(80).ifBlank { "Driver" })
+                if (profile.photoUrl.isNotBlank()) put("driverPhotoUrl", profile.photoUrl.take(600))
+                if (profile.mobileNumber.isNotBlank()) put("driverPhone", profile.mobileNumber.trim().take(24))
+                if (profile.walletNumber.isNotBlank()) put("driverWalletNumber", profile.walletNumber.trim().take(40))
+                put("vehicleType", profile.vehicleTypeEnum.name)
+                put("vehicleSummary", safeSummary)
+                put("vehicleColor", profile.vehicleColor.trim().take(30))
+                put("vehiclePlate", profile.vehiclePlate.trim().uppercase().take(20).ifBlank { "EMB-100" })
+                if (profile.vehiclePhotoData.isNotBlank()) put("vehiclePhotoData", profile.vehiclePhotoData.take(40_000))
+                put("driverRating", profile.ratingAvg.coerceIn(0.0, 5.0))
+                put("driverRatingCount", profile.ratingCount.coerceAtLeast(0L))
+                put("driverTripsCount", profile.totalTrips.coerceAtLeast(0L))
+                put("offerPrice", safePrice)
+                put("etaMinutes", etaMins)
+                put("distanceToPickupKm", kotlin.math.round(distToPickup * 10.0) / 10.0)
+                put("expiresAtMillis", expiresAt)
+                put("status", OfferStatus.PENDING.name)
+                put("updatedAt", FieldValue.serverTimestamp())
+            }.filterValues { it != null }
+
+            val payload = buildMap<String, Any?> {
+                put("rideId", ride.id)
+                put("riderId", ride.riderId)
+                put("driverId", uid)
+                putAll(updates)
+                put("createdAt", FieldValue.serverTimestamp())
+            }.filterValues { it != null }
+
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                val existing = txn.get(offerRef)
+                if (existing.exists()) {
+                    txn.update(offerRef, updates)
+                } else {
+                    txn.set(offerRef, payload)
+                }
+            }.await()
             Result.success(expiresAt)
         } catch (e: CancellationException) {
             throw e
@@ -765,13 +803,17 @@ class EmberRepository(private val db: FirebaseFirestore) {
     suspend fun declineOffer(rideId: String, offerId: String): Result<Unit> {
         requireUserId()
         val path = "rides/$rideId/offers/$offerId"
+        val offerRef = db.collection("rides").document(rideId).collection("offers").document(offerId)
         return try {
-            db.collection("rides").document(rideId).collection("offers").document(offerId).update(
-                mapOf(
-                    "status" to OfferStatus.DECLINED.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                txn.update(
+                    offerRef,
+                    mapOf(
+                        "status" to OfferStatus.DECLINED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -802,10 +844,11 @@ class EmberRepository(private val db: FirebaseFirestore) {
             ?: GeoHash.bearingDegrees(LatLng(initialDriverLat, initialDriverLng), LatLng(ride.pickupLat, ride.pickupLng))
 
         return try {
-            db.runTransaction { txn ->
+            db.runTransaction(strictOnlineTxOptions) { txn ->
                 val rideSnap = txn.get(rideRef)
                 val offerSnap = txn.get(offerRef)
-                if (!rideSnap.exists() || rideSnap.getString("status") != RideStatus.OPEN.name) {
+                val currentStatus = RideStatus.fromRaw(rideSnap.getString("status"))
+                if (!rideSnap.exists() || !RideStateMachine.canAccept(currentStatus, rideSnap.getString("driverId"))) {
                     throw IllegalStateException("This ride is no longer open.")
                 }
                 if (rideSnap.getString("riderId") != uid) {
@@ -930,9 +973,10 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val rideRef = db.collection("rides").document(ride.id)
         val bearing = GeoHash.bearingDegrees(driverLocation, LatLng(ride.pickupLat, ride.pickupLng))
         return try {
-            db.runTransaction { txn ->
+            db.runTransaction(strictOnlineTxOptions) { txn ->
                 val snap = txn.get(rideRef)
-                if (!snap.exists() || snap.getString("status") != RideStatus.OPEN.name || !snap.getString("driverId").isNullOrBlank()) {
+                val currentStatus = RideStatus.fromRaw(snap.getString("status"))
+                if (!snap.exists() || !RideStateMachine.canAccept(currentStatus, snap.getString("driverId"))) {
                     throw IllegalStateException("This ride was already taken by another captain.")
                 }
                 val rideVehicle = VehicleType.fromRaw(snap.getString("vehicleType"))
@@ -1008,10 +1052,9 @@ class EmberRepository(private val db: FirebaseFirestore) {
 
         val rideRef = db.collection("rides").document(ride.id)
         val ratingRef = rideRef.collection("ratings").document(uid)
-        val targetRef = db.collection("users").document(targetUserId)
 
         return try {
-            // 1. Write private rating doc (unreadable by counterparty)
+            // Primary fast writes: save private rating + mark ride rated so UI closes immediately
             ratingRef.set(
                 mapOf(
                     "rideId" to ride.id,
@@ -1022,7 +1065,6 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
 
-            // 2. Flag ride as rated without exposing who gave what score
             val flagField = if (asRole == UserRole.RIDER) "riderRated" else "driverRated"
             rideRef.update(
                 mapOf(
@@ -1031,8 +1073,23 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
 
-            // 3. Increment target aggregate average atomically
-            db.runTransaction { txn ->
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, ratingRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /** Executed off the UI path via BackgroundTaskQueue after trip/rating finishes. */
+    suspend fun syncTargetAggregateRating(targetUserId: String, stars: Int): Result<Unit> {
+        requireUserId()
+        if (targetUserId.isBlank()) return Result.failure(IllegalArgumentException("Missing target user"))
+        val safeStars = stars.coerceIn(1, 5)
+        val targetRef = db.collection("users").document(targetUserId)
+        return try {
+            db.runTransaction(strictOnlineTxOptions) { txn ->
                 val targetSnap = txn.get(targetRef)
                 if (!targetSnap.exists()) return@runTransaction
                 val oldAvg = (targetSnap.get("ratingAvg") as? Number)?.toDouble() ?: 5.0
@@ -1048,12 +1105,10 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     )
                 )
             }.await()
-
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, ratingRef.path)
             Result.failure(e)
         }
     }
@@ -1402,6 +1457,24 @@ class EmberRepository(private val db: FirebaseFirestore) {
             db.collection("users").document(targetUserId).update(
                 mapOf(
                     "subscriptionActiveUntilMillis" to activeUntilMillis.coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCaptainSubscriptionExempt(targetUserId: String, exempt: Boolean): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "subscriptionExempt" to exempt,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

@@ -62,7 +62,7 @@ import com.example.ui.theme.EmberOrangeGlow
 import com.example.ui.theme.TextSecondary
 
 /**
- * Lightweight, snappy (<1s) animated logo loading overlay shown at cold launch
+ * Smooth (~2.5s) animated logo loading overlay shown at cold launch
  * while Firebase Auth & the live map initialize smoothly underneath.
  */
 @Composable
@@ -91,7 +91,7 @@ fun CargoSplashOverlay(
     )
     val barProgress by animateFloatAsState(
         targetValue = if (started) 1f else 0.08f,
-        animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 2300, easing = FastOutSlowInEasing),
         label = "splash_bar_progress"
     )
 
