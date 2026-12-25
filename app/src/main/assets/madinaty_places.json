@@ -1,0 +1,222 @@
+[
+  {
+    "id": "madinaty_b1",
+    "nameAr": "منطقة B1 - مدينتي",
+    "nameEn": "Madinaty B1 District",
+    "subtitleAr": "مدينتي · مجموعات 11 – 18 · قريبة من بوابة 1 وأوبن إير",
+    "subtitleEn": "Madinaty · Groups 11–18 · Near Gate 1",
+    "category": "DISTRICT",
+    "lat": 30.09300,
+    "lng": 31.62500
+  },
+  {
+    "id": "madinaty_b2",
+    "nameAr": "منطقة B2 - مدينتي",
+    "nameEn": "Madinaty B2 District",
+    "subtitleAr": "مدينتي · مجموعات 21 – 25 · بجوار الخدمات والبنوك",
+    "subtitleEn": "Madinaty · Groups 21–25 · Central Phase 1",
+    "category": "DISTRICT",
+    "lat": 30.09860,
+    "lng": 31.64580
+  },
+  {
+    "id": "madinaty_b3",
+    "nameAr": "منطقة B3 - مدينتي",
+    "nameEn": "Madinaty B3 District",
+    "subtitleAr": "مدينتي · مجموعات 31 – 34 وكمبوند سنتر B3",
+    "subtitleEn": "Madinaty · Groups 31–34 & B3 Community Center",
+    "category": "DISTRICT",
+    "lat": 30.09150,
+    "lng": 31.64400
+  },
+  {
+    "id": "madinaty_b6",
+    "nameAr": "منطقة B6 - مدينتي",
+    "nameEn": "Madinaty B6 District",
+    "subtitleAr": "مدينتي · مجموعات 61 – 68 · وسط مدينتي",
+    "subtitleEn": "Madinaty · Groups 61–68 · Central Madinaty",
+    "category": "DISTRICT",
+    "lat": 30.08500,
+    "lng": 31.63000
+  },
+  {
+    "id": "madinaty_b7",
+    "nameAr": "منطقة B7 - مدينتي",
+    "nameEn": "Madinaty B7 District",
+    "subtitleAr": "مدينتي · مجموعات 71 – 74 · منطقة الحدائق المركزية",
+    "subtitleEn": "Madinaty · Groups 71–74 · Central Park Zone",
+    "category": "DISTRICT",
+    "lat": 30.08050,
+    "lng": 31.63600
+  },
+  {
+    "id": "madinaty_b8",
+    "nameAr": "منطقة B8 - مدينتي",
+    "nameEn": "Madinaty B8 District",
+    "subtitleAr": "مدينتي · مجموعات 81 – 89 · جراجات تحت الأرض",
+    "subtitleEn": "Madinaty · Groups 81–89 · Modern Phase",
+    "category": "DISTRICT",
+    "lat": 30.07600,
+    "lng": 31.63300
+  },
+  {
+    "id": "madinaty_b10",
+    "nameAr": "منطقة B10 - مدينتي",
+    "nameEn": "Madinaty B10 District",
+    "subtitleAr": "مدينتي · مجموعات 101 – 106 · محور الخدمات الشرقي",
+    "subtitleEn": "Madinaty · Groups 101–106 · East Corridor",
+    "category": "DISTRICT",
+    "lat": 30.07350,
+    "lng": 31.64500
+  },
+  {
+    "id": "madinaty_b11",
+    "nameAr": "منطقة B11 - مدينتي",
+    "nameEn": "Madinaty B11 District",
+    "subtitleAr": "مدينتي · مجموعات 111 – 114 · بجوار إيست هاب وكرافت زون",
+    "subtitleEn": "Madinaty · Groups 111–114 · Near East Hub & Craft Zone",
+    "category": "DISTRICT",
+    "lat": 30.07000,
+    "lng": 31.65100
+  },
+  {
+    "id": "madinaty_b12",
+    "nameAr": "منطقة B12 - مدينتي",
+    "nameEn": "Madinaty B12 District",
+    "subtitleAr": "مدينتي · مجموعات 121 – 125 · الامتداد الشرقي",
+    "subtitleEn": "Madinaty · Groups 121–125 · Eastern Extension",
+    "category": "DISTRICT",
+    "lat": 30.06700,
+    "lng": 31.65800
+  },
+  {
+    "id": "madinaty_center",
+    "nameAr": "مدينتي - السنترال والمنطقة المركزية",
+    "nameEn": "Madinaty Central District",
+    "subtitleAr": "مدينتي · القاهرة الجديدة",
+    "subtitleEn": "Madinaty · New Cairo",
+    "category": "HUB",
+    "lat": 30.09560,
+    "lng": 31.63490
+  },
+  {
+    "id": "madinaty_gate_1",
+    "nameAr": "بوابة مدينتي ١ (Gate 1)",
+    "nameEn": "Madinaty Gate 1",
+    "subtitleAr": "مدينتي · المدخل الرئيسي طريق القاهرة السويس",
+    "subtitleEn": "Madinaty · Main Cairo-Suez Rd Entrance",
+    "category": "GATE",
+    "lat": 30.08990,
+    "lng": 31.61910
+  },
+  {
+    "id": "madinaty_gate_2",
+    "nameAr": "بوابة مدينتي ٢ (Gate 2)",
+    "nameEn": "Madinaty Gate 2",
+    "subtitleAr": "مدينتي · مدخل أوبن إير مول ومناطق B1-B3",
+    "subtitleEn": "Madinaty · Open Air Mall & B1-B3 Entrance",
+    "category": "GATE",
+    "lat": 30.10883,
+    "lng": 31.63307
+  },
+  {
+    "id": "madinaty_gate_3",
+    "nameAr": "بوابة مدينتي ٣ (Gate 3)",
+    "nameEn": "Madinaty Gate 3",
+    "subtitleAr": "مدينتي · البوابة الشمالية الوسطى",
+    "subtitleEn": "Madinaty · Central-North Gate",
+    "category": "GATE",
+    "lat": 30.09160,
+    "lng": 31.62380
+  },
+  {
+    "id": "madinaty_gate_5",
+    "nameAr": "بوابة مدينتي ٥ (Gate 5)",
+    "nameEn": "Madinaty Gate 5",
+    "subtitleAr": "مدينتي · المدخل الشرقي وإيست هاب",
+    "subtitleEn": "Madinaty · Eastern Gate & East Hub",
+    "category": "GATE",
+    "lat": 30.09150,
+    "lng": 31.64400
+  },
+  {
+    "id": "mall_open_air",
+    "nameAr": "أوبن إير مول مدينتي (Open Air Mall)",
+    "nameEn": "Open Air Mall Madinaty",
+    "subtitleAr": "مدينتي · بوابة ٢ · مطاعم وكافيهات وسينما",
+    "subtitleEn": "Madinaty · Gate 2 · Dining & Shopping",
+    "category": "MALL",
+    "lat": 30.10778,
+    "lng": 31.62718
+  },
+  {
+    "id": "mall_carrefour_madinaty",
+    "nameAr": "كارفور مدينتي (Carrefour)",
+    "nameEn": "Carrefour Madinaty",
+    "subtitleAr": "مدينتي · داخل أوبن إير مول",
+    "subtitleEn": "Madinaty · Open Air Mall Hypermarket",
+    "category": "MALL",
+    "lat": 30.10600,
+    "lng": 31.62950
+  },
+  {
+    "id": "mall_arabesque",
+    "nameAr": "أرابيسك مول مدينتي (Arabesque)",
+    "nameEn": "Arabesque Mall Madinaty",
+    "subtitleAr": "مدينتي · منطقة الخدمات الأولى · محلات وكافيهات",
+    "subtitleEn": "Madinaty · Services Hub · Shops & Cafes",
+    "category": "MALL",
+    "lat": 30.08350,
+    "lng": 31.64500
+  },
+  {
+    "id": "mall_south_park",
+    "nameAr": "ساوث بارك مدينتي (South Park)",
+    "nameEn": "South Park Madinaty",
+    "subtitleAr": "مدينتي · مجمع المطاعم والحدائق الجنوبية",
+    "subtitleEn": "Madinaty · Dining & Lakeside Park",
+    "category": "MALL",
+    "lat": 30.07920,
+    "lng": 31.64150
+  },
+  {
+    "id": "mall_east_hub",
+    "nameAr": "إيست هاب مدينتي (East Hub)",
+    "nameEn": "East Hub Madinaty",
+    "subtitleAr": "مدينتي · المركز التجاري والطبي الشرقي",
+    "subtitleEn": "Madinaty · Eastern Commercial & Medical Hub",
+    "category": "MALL",
+    "lat": 30.08950,
+    "lng": 31.65200
+  },
+  {
+    "id": "madinaty_craft_zone",
+    "nameAr": "كرافت زون مدينتي (Craft Zone)",
+    "nameEn": "Craft Zone Madinaty",
+    "subtitleAr": "مدينتي · المنطقة الحرفية والخدمية · جنوب شرق مدينتي",
+    "subtitleEn": "Madinaty · Craft & Service Market · SE",
+    "category": "HUB",
+    "lat": 30.06500,
+    "lng": 31.66800
+  },
+  {
+    "id": "club_madinaty",
+    "nameAr": "نادي مدينتي الرياضي",
+    "nameEn": "Madinaty Sporting Club",
+    "subtitleAr": "مدينتي · الملاعب والمنطقة الرياضية",
+    "subtitleEn": "Madinaty · Sports Club & Golf",
+    "category": "CLUB",
+    "lat": 30.08800,
+    "lng": 31.63500
+  },
+  {
+    "id": "edu_bism_madinaty",
+    "nameAr": "المدرسة البريطانية الدولية بمدينتي (BISM)",
+    "nameEn": "British International School in Madinaty",
+    "subtitleAr": "مدينتي · الحي التعليمي الشمالي",
+    "subtitleEn": "Madinaty · International Education Zone",
+    "category": "EDU",
+    "lat": 30.10770,
+    "lng": 31.64390
+  }
+]

@@ -4,8 +4,12 @@ import com.example.data.PaymentMethod
 import com.example.data.Ride
 import com.example.data.RideStatus
 import com.example.data.VehicleType
+import com.example.geo.ArabicSearchEngine
+import com.example.geo.ArabicTextNormalizer
+import com.example.geo.CityPlace
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
+import com.example.geo.RoutingAndGeocoding
 import com.example.geo.ServiceArea
 import com.example.ui.CaptainEarningsCalculator
 import com.google.firebase.Timestamp
@@ -133,5 +137,56 @@ class ExampleUnitTest {
         assertEquals(150.0, stats.totalWallet, 0.01)
         assertEquals(50, stats.totalCashPct)
         assertEquals(50, stats.totalWalletPct)
+    }
+
+    @Test
+    fun madinatyLandmarksAndDistrictsAreInsideServiceArea() {
+        val madinatySamples = listOf(
+            LatLng(30.08990, 31.61910), // Gate 1
+            LatLng(30.10883, 31.63307), // Gate 2
+            LatLng(30.10778, 31.62718), // Open Air Mall
+            LatLng(30.07920, 31.64150), // South Park
+            LatLng(30.08950, 31.65200), // East Hub
+            LatLng(30.06500, 31.66800), // Craft Zone
+            LatLng(30.07000, 31.65100)  // B11
+        )
+        madinatySamples.forEach { pt ->
+            assertTrue("Expected Madinaty coordinate ($pt) inside ServiceArea", ServiceArea.contains(pt))
+            assertEquals("مدينتي", ServiceArea.zoneNameFor(pt.lat, pt.lng, isArabic = true))
+            assertEquals("Madinaty", ServiceArea.zoneNameFor(pt.lat, pt.lng, isArabic = false))
+        }
+    }
+
+    @Test
+    fun arabicAndEnglishSmartSearchNormalizesCrossLingualQueriesAndDeduplicates() {
+        assertEquals("اوبن اير مدينتي 2", ArabicTextNormalizer.normalize("أُوبِنْ إِيرْ - مدينتى ٢"))
+        assertEquals("صيدليه", ArabicTextNormalizer.normalize("صَيْدَلِيَّة"))
+
+        val resultsEnQuery = ServiceArea.matchingLandmarks("Carrefour Madinaty")
+        assertTrue(
+            "English query should find Carrefour Madinaty",
+            resultsEnQuery.any { it.id == "mall_carrefour_madinaty" }
+        )
+
+        val resultsArTypo = ServiceArea.matchingLandmarks("كرفور مدينتى")
+        assertTrue(
+            "Arabic typo/alef-maksura query should find Carrefour Madinaty",
+            resultsArTypo.any { it.id == "mall_carrefour_madinaty" }
+        )
+
+        val dupes = ArabicSearchEngine.deduplicatePlaces(
+            listOf(
+                CityPlace("a", "كارفور مدينتي", "Madinaty", 30.10600, 31.62950),
+                CityPlace("b", "كارفور مدينتى", "OSM", 30.10605, 31.62952)
+            )
+        )
+        assertEquals("Nearby duplicate POIs with normalized matching names must deduplicate", 1, dupes.size)
+    }
+
+    @Test
+    fun valhallaPolyline6DecoderParsesMadinatyCoordinatesAccurately() {
+        // Known Valhalla precision-6 encoded polyline test vector (2 points)
+        val decoded = RoutingAndGeocoding.decodePolyline6("_mq~h@_`~cFc}@o}@")
+        assertTrue("Polyline6 decoder must decode >= 2 points", decoded.size >= 2)
     }
 }

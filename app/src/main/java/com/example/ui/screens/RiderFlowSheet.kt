@@ -208,7 +208,7 @@ fun RiderFlowSheet(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when (activeRide?.statusEnum) {
@@ -429,20 +429,6 @@ private fun RiderPlanContent(
     val isAr = LocalAppLanguage.current.isRtl
     val cur = draft.pricing.currencyLabel
     var showPaymentPicker by remember { mutableStateOf(false) }
-
-    // Sheet drag handle
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .width(42.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(CoalBorder)
-        )
-    }
 
     // Stacked vertical Ride Options (Car + Motorcycle) matching screenshot hierarchy
     val carPickupText = when {
@@ -2247,24 +2233,15 @@ fun PlacePickerDialog(
             emptyList()
         } else {
             val allInSector = sectorGroups.firstOrNull { it.sector == activeSector }?.places.orEmpty()
-            val raw = query.trim().lowercase(Locale.ROOT)
-            if (raw.isEmpty()) {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
                 allInSector
             } else {
-                val normalized = raw
-                    .replace("عمارة", "")
-                    .replace("عماره", "")
-                    .replace("بلوك", "")
-                    .replace("قطاع", "")
-                    .replace("building", "")
-                    .replace("block", "")
-                    .trim()
-                    .ifEmpty { raw }
-                allInSector.filter { place ->
-                    place.name.lowercase(Locale.ROOT).contains(normalized) ||
-                        place.name.lowercase(Locale.ROOT).contains(raw) ||
-                        place.subtitle.lowercase(Locale.ROOT).contains(raw)
-                }
+                com.example.geo.ArabicSearchEngine.searchAndRank(
+                    rawQuery = trimmed,
+                    candidates = allInSector,
+                    limit = 100
+                )
             }
         }
     }
@@ -2661,12 +2638,14 @@ private fun SectorPickerCard(
 ) {
     val sector = group.sector
     val isLandmarkSector = sector in setOf(
+        ServiceArea.BuildingSector.MADINATY,
         ServiceArea.BuildingSector.HUBS,
         ServiceArea.BuildingSector.LANDMARKS_MALLS,
         ServiceArea.BuildingSector.LANDMARKS_EDU,
         ServiceArea.BuildingSector.LANDMARKS_HEALTH_CLUBS
     )
     val isFeaturedSector = sector in setOf(
+        ServiceArea.BuildingSector.MADINATY,
         ServiceArea.BuildingSector.BLOCK_900,
         ServiceArea.BuildingSector.BLOCK_800,
         ServiceArea.BuildingSector.BLOCK_700,
@@ -2675,7 +2654,7 @@ private fun SectorPickerCard(
         ServiceArea.BuildingSector.BLOCK_S
     )
     val countLabel = if (isLandmarkSector) {
-        if (isAr) "${group.places.size} معلم" else "${group.places.size} places"
+        if (isAr) "${group.places.size} موقع" else "${group.places.size} places"
     } else {
         if (isAr) "${group.places.size} عمارة" else "${group.places.size} bldgs"
     }

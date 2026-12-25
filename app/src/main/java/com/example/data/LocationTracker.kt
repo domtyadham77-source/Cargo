@@ -287,31 +287,55 @@ class RolePreferences(private val context: Context) {
 }
 
 /**
- * Foreground-only GPS telemetry stream via FusedLocationProviderClient.
- * Throttled to 4s interval / 15m displacement to protect battery and Firestore write quota.
+ * Foreground-only GPS telemetry stream via FusedLocationProviderClient with accuracy,
+ * staleness, and stationary jitter filtering to keep map tracking smooth and battery-friendly.
  */
 class LocationTracker(private val context: Context) {
     private val fusedClient = LocationServices.getFusedLocationProviderClient(context)
 
     @SuppressLint("MissingPermission")
     fun observeLocation(): Flow<LatLng> = callbackFlow {
-        // Seed quickly from last known location if available
+        var lastAcceptedLoc: LatLng? = null
+        var lastAcceptedAccuracy = Float.MAX_VALUE
+
+        fun tryEmitFiltered(location: android.location.Location, maxAgeMs: Long) {
+            val ageMs = (android.os.SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+            if (ageMs < 0L || ageMs > maxAgeMs) return
+            val accuracy = if (location.hasAccuracy()) location.accuracy else 25f
+            if (accuracy > MAX_ACCEPTABLE_ACCURACY_METERS) return
+
+            val next = LatLng(location.latitude, location.longitude)
+            val prev = lastAcceptedLoc
+            if (prev != null) {
+                val movedMeters = GeoHash.exactHaversineMeters(prev, next)
+                val speed = if (location.hasSpeed()) location.speed else 1f
+                val improvedAccuracy = accuracy < lastAcceptedAccuracy * 0.7f
+                if (movedMeters < JITTER_FILTER_METERS && speed < 0.6f && !improvedAccuracy) {
+                    return
+                }
+            }
+            lastAcceptedLoc = next
+            lastAcceptedAccuracy = accuracy
+            trySend(next)
+        }
+
+        // Seed quickly from last known location only if fresh and reasonably accurate
         fusedClient.lastLocation
             .addOnSuccessListener { location ->
                 if (location != null) {
-                    trySend(LatLng(location.latitude, location.longitude))
+                    tryEmitFiltered(location, maxAgeMs = 25_000L)
                 }
             }
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 6000L)
-            .setMinUpdateIntervalMillis(4000L)
-            .setMinUpdateDistanceMeters(25f)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000L)
+            .setMinUpdateIntervalMillis(3500L)
+            .setMinUpdateDistanceMeters(15f)
             .build()
 
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                trySend(LatLng(loc.latitude, loc.longitude))
+                tryEmitFiltered(loc, maxAgeMs = 30_000L)
             }
         }
 
@@ -327,4 +351,9 @@ class LocationTracker(private val context: Context) {
     }
 
     fun fallbackLocation(): LatLng = GeoHash.DEFAULT_CITY_CENTER
+
+    private companion object {
+        const val MAX_ACCEPTABLE_ACCURACY_METERS = 65f
+        const val JITTER_FILTER_METERS = 4.0
+    }
 }

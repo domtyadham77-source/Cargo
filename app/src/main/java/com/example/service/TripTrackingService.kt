@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.EmberRepository
 import com.example.data.LocationTracker
 import com.example.data.UserProfile
+import com.example.data.VehicleType
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
 import com.example.notifications.CargoNotifier
@@ -43,6 +44,7 @@ class TripTrackingService : Service() {
     private var publishBeacon: Boolean = false
     private var driverName: String = "Cargo Driver"
     private var vehicleSummary: String = "City Sedan"
+    private var vehicleTypeName: String = VehicleType.CAR.name
     private var ratingAvg: Double = 5.0
     private var lastPublishMs: Long = 0L
     private var lastPublishLoc: LatLng? = null
@@ -76,6 +78,7 @@ class TripTrackingService : Service() {
                 publishBeacon = intent.getBooleanExtra(EXTRA_PUBLISH_BEACON, false)
                 driverName = intent.getStringExtra(EXTRA_DRIVER_NAME) ?: driverName
                 vehicleSummary = intent.getStringExtra(EXTRA_VEHICLE_SUMMARY) ?: vehicleSummary
+                vehicleTypeName = intent.getStringExtra(EXTRA_VEHICLE_TYPE) ?: vehicleTypeName
                 ratingAvg = intent.getDoubleExtra(EXTRA_RATING_AVG, ratingAvg)
 
                 val stopIntent = if (showStopAction) {
@@ -152,6 +155,7 @@ class TripTrackingService : Service() {
                     if (publishBeacon) {
                         val profileSnapshot = UserProfile(
                             displayName = driverName,
+                            vehicleType = vehicleTypeName,
                             vehicleMakeModel = vehicleSummary,
                             vehicleColor = "",
                             ratingAvg = ratingAvg
@@ -190,6 +194,7 @@ class TripTrackingService : Service() {
         private const val EXTRA_PUBLISH_BEACON = "extra_publish_beacon"
         private const val EXTRA_DRIVER_NAME = "extra_driver_name"
         private const val EXTRA_VEHICLE_SUMMARY = "extra_vehicle_summary"
+        private const val EXTRA_VEHICLE_TYPE = "extra_vehicle_type"
         private const val EXTRA_RATING_AVG = "extra_rating_avg"
 
         fun hasForegroundLocationPermission(context: Context): Boolean =
@@ -217,6 +222,7 @@ class TripTrackingService : Service() {
                 putExtra(EXTRA_PUBLISH_BEACON, publishBeacon)
                 putExtra(EXTRA_DRIVER_NAME, profile.displayName)
                 putExtra(EXTRA_VEHICLE_SUMMARY, profile.vehicleSummary)
+                putExtra(EXTRA_VEHICLE_TYPE, profile.vehicleTypeEnum.name)
                 putExtra(EXTRA_RATING_AVG, profile.ratingAvg)
                 putExtra(EXTRA_SHOW_STOP, showStopAction)
                 putExtra(EXTRA_STOP_LABEL, stopLabel)

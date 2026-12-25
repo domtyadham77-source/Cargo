@@ -42,8 +42,8 @@ service cloud.firestore {
 
     function isWithinServiceArea(lat, lng) {
       return lat is number && lng is number &&
-             lat >= 30.100 && lat <= 30.285 &&
-             lng >= 31.400 && lng <= 31.695;
+             lat >= 30.045 && lat <= 30.285 &&
+             lng >= 31.400 && lng <= 31.710;
     }
 
     function isValidBearing(v) {

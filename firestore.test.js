@@ -769,7 +769,7 @@ test("Pricing maxFare/motoMaxFare and 15-character single-use recovery codes are
   await assertSucceeds(adminDb.collection("recovery_codes").doc(code).delete());
 });
 
-test("Rides outside El-Mostakbal, El Shorouk, and Obour service area are blocked", async () => {
+test("Rides outside El-Mostakbal, El Shorouk, Obour, and Madinaty service area are blocked", async () => {
   const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
 
   // Pickup outside zone (Downtown Cairo)
@@ -799,6 +799,18 @@ test("Rides outside El-Mostakbal, El Shorouk, and Obour service area are blocked
     dropoffLng: 31.4750,
   };
   await assertSucceeds(aliceDb.collection("rides").doc("ride_in_zone").set(validRide));
+
+  // Valid ride inside Madinaty succeeds
+  const madinatyRide = {
+    ...baseRidePayload(),
+    pickupName: "Open Air Mall Madinaty",
+    pickupLat: 30.10778,
+    pickupLng: 31.62718,
+    dropoffName: "Madinaty Gate 1",
+    dropoffLat: 30.08990,
+    dropoffLng: 31.61910,
+  };
+  await assertSucceeds(aliceDb.collection("rides").doc("ride_madinaty").set(madinatyRide));
 });
 
 test("Wallet/vehicle photo, paymentMethod, offer timer & re-bid, and cancel reasons work securely", async () => {

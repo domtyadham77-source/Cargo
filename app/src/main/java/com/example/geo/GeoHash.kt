@@ -135,8 +135,8 @@ object GeoHash {
         }
     }
 
-    fun haversineKm(a: LatLng, b: LatLng): Double {
-        val r = 6371.0
+    fun exactHaversineMeters(a: LatLng, b: LatLng): Double {
+        val rMeters = 6_371_000.0
         val dLat = Math.toRadians(b.lat - a.lat)
         val dLng = Math.toRadians(b.lng - a.lng)
         val sinLat = sin(dLat / 2.0)
@@ -144,8 +144,11 @@ object GeoHash {
         val h = sinLat * sinLat +
             cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sinLng * sinLng
         val c = 2.0 * atan2(sqrt(h), sqrt(max(0.0, 1.0 - h)))
-        return (r * c).coerceAtLeast(0.1)
+        return rMeters * c
     }
+
+    fun haversineKm(a: LatLng, b: LatLng): Double =
+        (exactHaversineMeters(a, b) / 1000.0).coerceAtLeast(0.1)
 
     /** Realistic suburban Cairo/Mostakbal road distance estimate when offline (~1.30x straight-line). */
     fun estimateRoadKm(straightLineKm: Double): Double =

@@ -276,6 +276,9 @@ class EmberViewModel(
     private val _mainRoutePoints = MutableStateFlow<List<LatLng>>(emptyList())
     val mainRoutePoints: StateFlow<List<LatLng>> = _mainRoutePoints.asStateFlow()
 
+    private val _alternativeRoutePoints = MutableStateFlow<List<LatLng>>(emptyList())
+    val alternativeRoutePoints: StateFlow<List<LatLng>> = _alternativeRoutePoints.asStateFlow()
+
     private val _approachRoutePoints = MutableStateFlow<List<LatLng>>(emptyList())
     val approachRoutePoints: StateFlow<List<LatLng>> = _approachRoutePoints.asStateFlow()
 
@@ -856,25 +859,38 @@ class EmberViewModel(
                 }
             }
         }
-        // Automatically refresh OSRM main street route for active ride or rider draft
+        // Automatically refresh Valhalla/OSRM main street route for active ride or rider draft
         viewModelScope.launch {
             combine(role, activeRiderRide, activeDriverRide, draft) { currentRole, riderRide, driverRide, d ->
                 when {
                     currentRole == UserRole.RIDER && riderRide != null ->
-                        Pair(LatLng(riderRide.pickupLat, riderRide.pickupLng), LatLng(riderRide.dropoffLat, riderRide.dropoffLng)) to false
+                        Triple(
+                            LatLng(riderRide.pickupLat, riderRide.pickupLng) to LatLng(riderRide.dropoffLat, riderRide.dropoffLng),
+                            false,
+                            riderRide.vehicleTypeEnum
+                        )
                     currentRole == UserRole.DRIVER && driverRide != null ->
-                        Pair(LatLng(driverRide.pickupLat, driverRide.pickupLng), LatLng(driverRide.dropoffLat, driverRide.dropoffLng)) to false
+                        Triple(
+                            LatLng(driverRide.pickupLat, driverRide.pickupLng) to LatLng(driverRide.dropoffLat, driverRide.dropoffLng),
+                            false,
+                            driverRide.vehicleTypeEnum
+                        )
                     currentRole == UserRole.RIDER ->
-                        Pair(LatLng(d.pickup.lat, d.pickup.lng), LatLng(d.dropoff.lat, d.dropoff.lng)) to true
+                        Triple(
+                            LatLng(d.pickup.lat, d.pickup.lng) to LatLng(d.dropoff.lat, d.dropoff.lng),
+                            true,
+                            d.vehicleType
+                        )
                     else -> null
                 }
             }.collect { spec ->
                 if (spec == null) {
                     _mainRoutePoints.value = emptyList()
+                    _alternativeRoutePoints.value = emptyList()
                     return@collect
                 }
-                val (endpoints, updateDraftFare) = spec
-                fetchMainRouteIfNeeded(endpoints.first, endpoints.second, updateDraftFare)
+                val (endpoints, updateDraftFare, vType) = spec
+                fetchMainRouteIfNeeded(endpoints.first, endpoints.second, updateDraftFare, vType)
             }
         }
         // Automatically refresh live approach route (Captain -> Pickup or Captain -> Drop-off)
@@ -940,15 +956,22 @@ class EmberViewModel(
         }
     }
 
-    private fun fetchMainRouteIfNeeded(from: LatLng, to: LatLng, updateDraftMetrics: Boolean) {
-        val key = "%.4f,%.4f->%.4f,%.4f".format(from.lat, from.lng, to.lat, to.lng)
-        if (key == lastMainRouteKey && _mainRoutePoints.value.size >= 2) return
-        val isNewPair = key != lastMetricsRouteKey
-        lastMainRouteKey = key
+    private fun fetchMainRouteIfNeeded(
+        from: LatLng,
+        to: LatLng,
+        updateDraftMetrics: Boolean,
+        vehicleType: VehicleType = VehicleType.CAR
+    ) {
+        val pairKey = "%.4f,%.4f->%.4f,%.4f".format(from.lat, from.lng, to.lat, to.lng)
+        val routeKey = "${vehicleType.name}:$pairKey"
+        if (routeKey == lastMainRouteKey && _mainRoutePoints.value.size >= 2) return
+        val isNewPair = pairKey != lastMetricsRouteKey
+        lastMainRouteKey = routeKey
         mainRouteJob?.cancel()
         mainRouteJob = viewModelScope.launch {
-            val result = RoutingAndGeocoding.fetchDrivingRoute(from, to)
+            val result = RoutingAndGeocoding.fetchDrivingRoute(from, to, vehicleType)
             _mainRoutePoints.value = result.points
+            _alternativeRoutePoints.value = result.alternativePoints
             if (!result.isStreetRoute) {
                 lastMainRouteKey = ""
             }
@@ -961,7 +984,7 @@ class EmberViewModel(
                     isStreetRoute = result.isStreetRoute
                 )
                 _draft.value = if (isNewPair) {
-                    lastMetricsRouteKey = key
+                    lastMetricsRouteKey = pairKey
                     next.copy(riderOfferFare = next.suggestedFare)
                 } else {
                     next
@@ -1101,9 +1124,9 @@ class EmberViewModel(
                             hasWarnedOutsideGps = true
                             _events.tryEmit(
                                 if (lastLanguageCode == "ar") {
-                                    "موقعك الحالي خارج نطاق الخدمة (المستقبل / الشروق / العبور) — فعّل الموقع الحقيقي أو حدد نقطة التحرك داخل الخريطة."
+                                    "موقعك الحالي خارج نطاق الخدمة (المستقبل / الشروق / العبور / مدينتي) — فعّل الموقع الحقيقي أو حدد نقطة التحرك داخل الخريطة."
                                 } else {
-                                    "Your GPS location is outside the service zone (El-Mostakbal / Shorouk / Obour). Pick a point inside the zone."
+                                    "Your GPS location is outside the service zone (El-Mostakbal / Shorouk / Obour / Madinaty). Pick a point inside the zone."
                                 }
                             )
                         }
@@ -1286,12 +1309,18 @@ class EmberViewModel(
             _isSearchingPlaces.value = false
             return
         }
-        val localMatches = ServiceArea.matchingLandmarks(trimmed)
+        val bias = _currentLocation.value
+        val localMatches = ServiceArea.matchingLandmarks(trimmed, bias)
         _placeSearchResults.value = localMatches
-        val hasExactLocalBuilding = localMatches.any {
-            val bare = it.name.removePrefix("عمارة ").trim().lowercase()
-            val q = trimmed.lowercase().replace("عمارة", "").replace("عماره", "").trim()
-            q.isNotEmpty() && (bare == q || bare.startsWith("$q "))
+
+        val normalizedQuery = com.example.geo.ArabicTextNormalizer.stripNoiseTokens(
+            com.example.geo.ArabicTextNormalizer.normalize(trimmed)
+        )
+        val hasExactLocalBuilding = localMatches.any { place ->
+            place.id.startsWith("bldg_") &&
+                com.example.geo.ArabicTextNormalizer.stripNoiseTokens(
+                    com.example.geo.ArabicTextNormalizer.normalize(place.name)
+                ) == normalizedQuery
         }
         if (trimmed.length < 2 || hasExactLocalBuilding) {
             _isSearchingPlaces.value = false
@@ -1299,14 +1328,17 @@ class EmberViewModel(
         }
         searchJob = viewModelScope.launch {
             _isSearchingPlaces.value = true
-            delay(450L)
+            kotlinx.coroutines.delay(280L)
             val remoteResults = RoutingAndGeocoding
-                .searchPlaces(trimmed, _currentLocation.value, languageCode)
+                .searchPlaces(trimmed, bias, languageCode)
                 .filter { ServiceArea.contains(it.lat, it.lng) }
-            val merged = LinkedHashMap<String, CityPlace>()
-            localMatches.forEach { merged[it.id] = it }
-            remoteResults.forEach { merged.putIfAbsent(it.id, it) }
-            _placeSearchResults.value = merged.values.toList()
+            val merged = com.example.geo.ArabicSearchEngine.searchAndRank(
+                rawQuery = trimmed,
+                candidates = localMatches + remoteResults,
+                biasLocation = bias,
+                limit = 60
+            )
+            _placeSearchResults.value = merged
             _isSearchingPlaces.value = false
         }
     }

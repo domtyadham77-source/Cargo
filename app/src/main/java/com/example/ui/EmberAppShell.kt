@@ -12,6 +12,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -20,6 +22,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,7 +33,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,7 +42,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -57,6 +60,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiPeople
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
@@ -67,15 +72,6 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import com.example.ui.components.EmberOutlinedButton
-import com.example.ui.components.EmberPrimaryButton
-import com.example.ui.theme.SignalAmber
-import com.example.ui.theme.TextSecondary
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -84,6 +80,8 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,19 +90,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -115,11 +127,14 @@ import com.example.R
 import com.example.data.RideStatus
 import com.example.data.UiState
 import com.example.data.UserRole
+import com.example.data.VehicleType
 import com.example.data.signOutUser
 import com.example.geo.LatLng
 import com.example.notifications.CargoBackgroundSyncWorker
 import com.example.notifications.CargoNotifier
 import com.example.service.TripTrackingService
+import com.example.ui.components.EmberOutlinedButton
+import com.example.ui.components.EmberPrimaryButton
 import com.example.ui.components.LiveOsmMap
 import com.example.ui.components.MapPickTarget
 import com.example.ui.i18n.AppStrings
@@ -139,16 +154,21 @@ import com.example.ui.theme.AzureBlueContainer
 import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
+import com.example.ui.theme.CoalElevated
 import com.example.ui.theme.CoalSurface
 import com.example.ui.theme.CoalVoid
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
+import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
+import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun EmberAppShell(
@@ -205,6 +225,7 @@ fun EmberAppShell(
     val captainDashboardStats by viewModel.captainDashboardStats.collectAsStateWithLifecycle()
     val showAppReviewPrompt by viewModel.showAppReviewPrompt.collectAsStateWithLifecycle()
     val mainRoutePoints by viewModel.mainRoutePoints.collectAsStateWithLifecycle()
+    val alternativeRoutePoints by viewModel.alternativeRoutePoints.collectAsStateWithLifecycle()
     val approachRoutePoints by viewModel.approachRoutePoints.collectAsStateWithLifecycle()
     val liveApproachEta by viewModel.liveApproachEta.collectAsStateWithLifecycle()
     val mapPickTarget by viewModel.mapPickTarget.collectAsStateWithLifecycle()
@@ -592,7 +613,6 @@ fun EmberAppShell(
         } else {
             (maxWidth * 0.43f).coerceIn(248.dp, 380.dp)
         }
-        val portraitMinSheetHeight = (maxHeight * 0.36f).coerceIn(150.dp, 240.dp)
 
         Scaffold(
             containerColor = CoalVoid,
@@ -685,7 +705,279 @@ fun EmberAppShell(
 
                 when (selectedTab) {
                     AppTab.MAP -> {
-                        val mapContent: @Composable (Modifier) -> Unit = { mapMod ->
+                        val hasFloatingOffers = !isExpanded && role == UserRole.RIDER &&
+                            activeRiderRide?.statusEnum == RideStatus.OPEN &&
+                            activeOffers.isNotEmpty()
+
+                        val topHeaderRow: @Composable (Modifier) -> Unit = { rowMod ->
+                            Row(
+                                modifier = rowMod.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (role == UserRole.DRIVER) AzureBlueContainer.copy(alpha = 0.96f) else CoalSurface.copy(alpha = 0.96f),
+                                    border = BorderStroke(1.dp, if (role == UserRole.DRIVER) AzureBlue.copy(alpha = 0.65f) else CoalBorder),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("active_role_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_cargo_icon_art_1797992455647),
+                                            contentDescription = strings.appName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                        )
+                                        Text(
+                                            text = if (role == UserRole.RIDER) strings.rider else strings.driver,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (role == UserRole.DRIVER) AzureBlueGlow else EmberOrangeGlow,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.width(8.dp))
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    LanguageToggleButton(
+                                        currentLanguage = appLanguage,
+                                        onToggle = onToggleLanguage
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = CoalSurface.copy(alpha = 0.96f),
+                                        border = BorderStroke(1.dp, if (hasLocationPermission) AzureBlue.copy(alpha = 0.55f) else CoalBorder),
+                                        shadowElevation = 6.dp
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                when {
+                                                    !hasLocationPermission -> permissionLauncher.launch(
+                                                        arrayOf(
+                                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                                        )
+                                                    )
+                                                    !isDeviceLocationEnabled(context) -> showEnableGpsDialog = true
+                                                    else -> viewModel.recenterGps()
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("gps_recenter_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MyLocation,
+                                                contentDescription = "Center GPS",
+                                                tint = if (hasLocationPermission) AzureBlueGlow else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val topRouteAndOffersBlock: @Composable () -> Unit = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                // Compact Top Route Summary Card (Pickup + Dropoff + Direct Map Pin Buttons)
+                                if (role == UserRole.RIDER && activeRiderRide == null && mapPickTarget == MapPickTarget.NONE) {
+                                    val isAr = appLanguage.isRtl
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = CoalSurface.copy(alpha = 0.96f),
+                                        border = BorderStroke(1.dp, CoalBorder),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 6.dp, end = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .clickable { openPickupTrigger++ }
+                                                            .testTag("pickup_selector")
+                                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.EmojiPeople,
+                                                            contentDescription = if (isAr) "مكان الركوب" else "Pickup",
+                                                            tint = SignalGreen,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Text(
+                                                            text = draft.pickup.name,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { viewModel.startMapPick(MapPickTarget.PICKUP) },
+                                                        modifier = Modifier.testTag("pickup_map_pin_btn")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.AddLocationAlt,
+                                                            contentDescription = if (isAr) "تحديد مكان الركوب على الخريطة" else "Pick pickup on map",
+                                                            tint = SignalGreen,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 32.dp, end = 8.dp)
+                                                        .height(0.5.dp)
+                                                        .background(CoalBorder)
+                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .clickable { openDropoffTrigger++ }
+                                                            .testTag("dropoff_selector")
+                                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Flag,
+                                                            contentDescription = if (isAr) "الوجهة" else "Drop-off",
+                                                            tint = EmberOrangeGlow,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Text(
+                                                            text = draft.dropoff.name,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = EmberOrangeContainer,
+                                                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
+                                                        ) {
+                                                            Text(
+                                                                text = if (isAr) {
+                                                                    "~${draft.activeVehicleEtaMinutes} د · ${"%.1f".format(draft.distanceKm)} كم"
+                                                                } else {
+                                                                    "~${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = EmberOrangeGlow,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    IconButton(
+                                                        onClick = { viewModel.startMapPick(MapPickTarget.DROPOFF) },
+                                                        modifier = Modifier.testTag("dropoff_map_pin_btn")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.AddLocationAlt,
+                                                            contentDescription = if (isAr) "تحديد الوجهة على الخريطة" else "Pick drop-off on map",
+                                                            tint = EmberOrangeGlow,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val oldPickup = draft.pickup
+                                                    viewModel.updatePickup(draft.dropoff)
+                                                    viewModel.updateDropoff(oldPickup)
+                                                },
+                                                modifier = Modifier.testTag("swap_locations_button")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(CoalElevated),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.SwapVert,
+                                                        contentDescription = if (isAr) "تبديل الاتجاه" else "Swap pickup and drop-off",
+                                                        tint = EmberOrangeGlow,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Stacked inDrive Driver Offer Cards directly over the map on phones
+                                if (hasFloatingOffers) {
+                                    RiderFloatingOffersStack(
+                                        offers = activeOffers,
+                                        currencyLabel = pricingConfig.currencyLabel,
+                                        riderBudget = activeRiderRide!!.riderOfferFare,
+                                        offerSort = offerSort,
+                                        isBusy = isBusy,
+                                        onSelectSort = viewModel::setOfferSort,
+                                        onAcceptOffer = viewModel::acceptOffer,
+                                        onDeclineOffer = viewModel::declineOffer
+                                    )
+                                }
+                            }
+                        }
+
+                        val mapContent: @Composable (
+                            Modifier,
+                            Dp,
+                            Float,
+                            Boolean
+                        ) -> Unit = { mapMod, bottomOverlayOffsetDp, overlayAlpha, includeTopChromeInMap ->
                             Box(modifier = mapMod) {
                                 LiveOsmMap(
                                     pickup = pickupLatLng,
@@ -693,6 +985,7 @@ fun EmberAppShell(
                                     driverPosition = driverLivePos,
                                     driverBearing = driverBearing,
                                     routePoints = mainRoutePoints,
+                                    alternativeRoutePoints = if (alternativeRoutePoints.size >= 2) listOf(alternativeRoutePoints) else emptyList(),
                                     approachRoutePoints = approachRoutePoints,
                                     nearbyDrivers = if (role == UserRole.RIDER && activeRiderRide == null) nearbyDrivers else emptyList(),
                                     radarRides = if (role == UserRole.DRIVER && driverOnline && activeDriverRide == null) openRadarRides else emptyList(),
@@ -703,278 +996,41 @@ fun EmberAppShell(
                                     canQuickTapMap = role == UserRole.RIDER && activeRiderRide == null,
                                     fitTrigger = cameraFitTrigger,
                                     recenterTrigger = cameraRecenterTrigger,
+                                    attributionBottomPadding = if (overlayAlpha > 0.05f) bottomOverlayOffsetDp + 6.dp else 6.dp,
                                     onMapTap = { tapped ->
                                         viewModel.onMapPointSelected(tapped, appLanguage.code)
                                     }
                                 )
 
-                                // Floating Top Chrome: Brand + Mode + Lang + GPS + Compact Route Card
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .displayCutoutPadding()
-                                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 4.dp else 6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (role == UserRole.DRIVER) AzureBlueContainer.copy(alpha = 0.94f) else CoalCard.copy(alpha = 0.94f),
-                                            border = BorderStroke(1.dp, if (role == UserRole.DRIVER) AzureBlue.copy(alpha = 0.6f) else CoalBorder),
-                                            shadowElevation = 4.dp,
-                                            modifier = Modifier.testTag("active_role_badge")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Image(
-                                                    painter = painterResource(id = R.drawable.ic_cargo_icon_art_1797992455647),
-                                                    contentDescription = strings.appName,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier
-                                                        .size(24.dp)
-                                                        .clip(CircleShape)
+                                if (includeTopChromeInMap) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .windowInsetsPadding(
+                                                WindowInsets.safeDrawing.only(
+                                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
                                                 )
-                                                Text(
-                                                    text = if (role == UserRole.RIDER) strings.rider else strings.driver,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = if (role == UserRole.DRIVER) AzureBlueGlow else EmberOrangeGlow,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            LanguageToggleButton(
-                                                currentLanguage = appLanguage,
-                                                onToggle = onToggleLanguage
                                             )
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = CoalCard.copy(alpha = 0.94f),
-                                                border = BorderStroke(1.dp, if (hasLocationPermission) AzureBlue.copy(alpha = 0.5f) else CoalBorder),
-                                                shadowElevation = 4.dp
-                                            ) {
-                                                IconButton(
-                                                    onClick = {
-                                                        when {
-                                                            !hasLocationPermission -> permissionLauncher.launch(
-                                                                arrayOf(
-                                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                                    Manifest.permission.ACCESS_FINE_LOCATION
-                                                                )
-                                                            )
-                                                            !isDeviceLocationEnabled(context) -> showEnableGpsDialog = true
-                                                            else -> viewModel.recenterGps()
-                                                        }
-                                                    },
-                                                    modifier = Modifier.testTag("gps_recenter_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.MyLocation,
-                                                        contentDescription = "Center GPS",
-                                                        tint = if (hasLocationPermission) AzureBlueGlow else MaterialTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Floating Top Route Summary Card (Pickup + Dropoff + Direct Map Pin Buttons)
-                                    if (role == UserRole.RIDER && activeRiderRide == null && mapPickTarget == MapPickTarget.NONE) {
-                                        val isAr = appLanguage.isRtl
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = CoalSurface.copy(alpha = 0.94f),
-                                            border = BorderStroke(1.dp, CoalBorder),
-                                            shadowElevation = 6.dp,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 48.dp)
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .heightIn(min = 48.dp)
-                                                                .clip(RoundedCornerShape(10.dp))
-                                                                .clickable { openPickupTrigger++ }
-                                                                .testTag("pickup_selector")
-                                                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.EmojiPeople,
-                                                                contentDescription = if (isAr) "مكان الركوب" else "Pickup",
-                                                                tint = SignalGreen,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                            Text(
-                                                                text = draft.pickup.name,
-                                                                style = MaterialTheme.typography.titleSmall,
-                                                                color = MaterialTheme.colorScheme.onSurface,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            onClick = { viewModel.startMapPick(MapPickTarget.PICKUP) },
-                                                            modifier = Modifier.testTag("pickup_map_pin_btn")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.AddLocationAlt,
-                                                                contentDescription = if (isAr) "تحديد مكان الركوب على الخريطة" else "Pick pickup on map",
-                                                                tint = SignalGreen,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(start = 28.dp)
-                                                            .height(1.dp)
-                                                            .background(CoalBorder)
-                                                    )
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 48.dp)
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .heightIn(min = 48.dp)
-                                                                .clip(RoundedCornerShape(10.dp))
-                                                                .clickable { openDropoffTrigger++ }
-                                                                .testTag("dropoff_selector")
-                                                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Flag,
-                                                                contentDescription = if (isAr) "الوجهة" else "Drop-off",
-                                                                tint = EmberOrangeGlow,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                            Text(
-                                                                text = draft.dropoff.name,
-                                                                style = MaterialTheme.typography.titleSmall,
-                                                                color = MaterialTheme.colorScheme.onSurface,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                            Surface(
-                                                                shape = RoundedCornerShape(999.dp),
-                                                                color = EmberOrangeContainer,
-                                                                border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
-                                                            ) {
-                                                                Text(
-                                                                    text = if (isAr) {
-                                                                        "~${draft.activeVehicleEtaMinutes} د · ${"%.1f".format(draft.distanceKm)} كم"
-                                                                    } else {
-                                                                        "~${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
-                                                                    },
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = EmberOrangeGlow,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    maxLines = 1,
-                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        IconButton(
-                                                            onClick = { viewModel.startMapPick(MapPickTarget.DROPOFF) },
-                                                            modifier = Modifier.testTag("dropoff_map_pin_btn")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.AddLocationAlt,
-                                                                contentDescription = if (isAr) "تحديد الوجهة على الخريطة" else "Pick drop-off on map",
-                                                                tint = EmberOrangeGlow,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                IconButton(
-                                                    onClick = {
-                                                        val oldPickup = draft.pickup
-                                                        viewModel.updatePickup(draft.dropoff)
-                                                        viewModel.updateDropoff(oldPickup)
-                                                    },
-                                                    modifier = Modifier.testTag("swap_locations_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.SwapVert,
-                                                        contentDescription = if (isAr) "تبديل الاتجاه" else "Swap pickup and drop-off",
-                                                        tint = EmberOrangeGlow,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    // Stacked inDrive Driver Offer Cards directly over the map on phones
-                                    val showFloatingOffers = !isExpanded && role == UserRole.RIDER &&
-                                        activeRiderRide?.statusEnum == RideStatus.OPEN &&
-                                        activeOffers.isNotEmpty()
-                                    if (showFloatingOffers) {
-                                        RiderFloatingOffersStack(
-                                            offers = activeOffers,
-                                            currencyLabel = pricingConfig.currencyLabel,
-                                            riderBudget = activeRiderRide!!.riderOfferFare,
-                                            offerSort = offerSort,
-                                            isBusy = isBusy,
-                                            onSelectSort = viewModel::setOfferSort,
-                                            onAcceptOffer = viewModel::acceptOffer,
-                                            onDeclineOffer = viewModel::declineOffer,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
+                                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        topHeaderRow(Modifier)
+                                        topRouteAndOffersBlock()
                                     }
                                 }
 
-                                // Floating side controls: Map style toggle + Fit Route (hidden while offer stack is open)
-                                val hasFloatingOffersOverlay = !isExpanded && role == UserRole.RIDER &&
-                                    activeRiderRide?.statusEnum == RideStatus.OPEN &&
-                                    activeOffers.isNotEmpty()
-                                if (!hasFloatingOffersOverlay) {
+                                // Floating side controls: Map style toggle + Fit Route (glide cleanly above the bottom sheet)
+                                if (!hasFloatingOffers && overlayAlpha > 0.02f) {
                                     Column(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(end = 10.dp, bottom = 22.dp),
+                                            .padding(end = 10.dp, bottom = bottomOverlayOffsetDp + 22.dp)
+                                            .graphicsLayer { alpha = overlayAlpha },
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = CoalCard.copy(alpha = 0.94f),
+                                            color = CoalSurface.copy(alpha = 0.96f),
                                             border = BorderStroke(1.dp, CoalBorder),
                                             shadowElevation = 4.dp
                                         ) {
@@ -992,7 +1048,7 @@ fun EmberAppShell(
                                         }
                                         Surface(
                                             shape = CircleShape,
-                                            color = CoalCard.copy(alpha = 0.94f),
+                                            color = CoalSurface.copy(alpha = 0.96f),
                                             border = BorderStroke(1.dp, CoalBorder),
                                             shadowElevation = 4.dp
                                         ) {
@@ -1014,8 +1070,12 @@ fun EmberAppShell(
                                 // Live ETA & distance tracking pill during active ride
                                 val activeTrip = if (role == UserRole.RIDER) activeRiderRide else activeDriverRide
                                 val etaInfo = liveApproachEta
-                                if (mapPickTarget == MapPickTarget.NONE && activeTrip != null && etaInfo != null &&
-                                    activeTrip.statusEnum != RideStatus.OPEN && activeTrip.statusEnum != RideStatus.COMPLETED
+                                if (overlayAlpha > 0.02f &&
+                                    mapPickTarget == MapPickTarget.NONE &&
+                                    activeTrip != null &&
+                                    etaInfo != null &&
+                                    activeTrip.statusEnum != RideStatus.OPEN &&
+                                    activeTrip.statusEnum != RideStatus.COMPLETED
                                 ) {
                                     val label = if (activeTrip.statusEnum == RideStatus.IN_PROGRESS) {
                                         strings.liveEtaToDropoff
@@ -1029,7 +1089,8 @@ fun EmberAppShell(
                                         shadowElevation = 6.dp,
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
-                                            .padding(start = 12.dp, bottom = 14.dp)
+                                            .padding(start = 12.dp, bottom = bottomOverlayOffsetDp + 14.dp)
+                                            .graphicsLayer { alpha = overlayAlpha }
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1068,7 +1129,12 @@ fun EmberAppShell(
                                         shadowElevation = 8.dp,
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
-                                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                                            .padding(
+                                                start = 14.dp,
+                                                end = 14.dp,
+                                                top = 14.dp,
+                                                bottom = bottomOverlayOffsetDp + 14.dp
+                                            )
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
@@ -1098,146 +1164,507 @@ fun EmberAppShell(
                             }
                         }
 
-                        val sheetContent: @Composable (Modifier) -> Unit = { sheetMod ->
-                            val sheetInsetMod = if (isExpanded) {
-                                Modifier.windowInsetsPadding(
-                                    WindowInsets.safeDrawing.only(
-                                        WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom
-                                    )
+                        val sheetBodyContent: @Composable () -> Unit = {
+                            if (role == UserRole.RIDER) {
+                                RiderFlowSheet(
+                                    draft = draft,
+                                    activeRide = activeRiderRide,
+                                    offers = activeOffers,
+                                    offerSort = offerSort,
+                                    nearbyDriverCount = nearbyDrivers.size,
+                                    unreadChatCount = unreadChatCount,
+                                    isBusy = isBusy,
+                                    currentAccountName = profile.displayName,
+                                    homePlace = homePlace,
+                                    workPlace = workPlace,
+                                    lastRideSnapshot = lastRideSnapshot,
+                                    placeSearchResults = placeSearchResults,
+                                    isSearchingPlaces = isSearchingPlaces,
+                                    onUpdatePickup = viewModel::updatePickup,
+                                    onUpdateDropoff = viewModel::updateDropoff,
+                                    onSelectVehicleType = viewModel::selectDraftVehicleType,
+                                    onSelectPaymentMethod = viewModel::selectDraftPaymentMethod,
+                                    onSaveHomePlace = viewModel::saveHomePlace,
+                                    onSaveWorkPlace = viewModel::saveWorkPlace,
+                                    onRebookLastRide = viewModel::rebookLastRide,
+                                    onSearchPlaces = { q -> viewModel.searchPlaces(q, appLanguage.code) },
+                                    onClearPlaceSearch = viewModel::clearPlaceSearch,
+                                    onPickOnMap = viewModel::startMapPick,
+                                    onUseCurrentLocationAsPickup = { viewModel.useCurrentLocationAsPickup(appLanguage.code) },
+                                    onUseCurrentLocationAsHome = { viewModel.useCurrentLocationAsSavedPlace(isHome = true, languageCode = appLanguage.code) },
+                                    onUseCurrentLocationAsWork = { viewModel.useCurrentLocationAsSavedPlace(isHome = false, languageCode = appLanguage.code) },
+                                    onAdjustDraftFare = viewModel::adjustDraftFare,
+                                    onToggleAutoAccept = viewModel::toggleAutoAcceptOffer,
+                                    onUpdateDraftNote = viewModel::updateDraftNote,
+                                    nearestCarEtaMin = nearestPickupEtaByVehicle.first,
+                                    nearestMotoEtaMin = nearestPickupEtaByVehicle.second,
+                                    openPickupTrigger = openPickupTrigger,
+                                    openDropoffTrigger = openDropoffTrigger,
+                                    onRequestRide = {
+                                        val grantedNow = hasLocationPermission ||
+                                            ContextCompat.checkSelfPermission(
+                                                context, Manifest.permission.ACCESS_FINE_LOCATION
+                                            ) == PackageManager.PERMISSION_GRANTED ||
+                                            ContextCompat.checkSelfPermission(
+                                                context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                        if (grantedNow) {
+                                            viewModel.onLocationPermissionResult(true)
+                                            viewModel.requestRide()
+                                        } else {
+                                            pendingRideAfterLocation = true
+                                            permissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onBumpActiveFare = viewModel::bumpActiveRideFare,
+                                    onSelectSort = viewModel::setOfferSort,
+                                    onAcceptOffer = viewModel::acceptOffer,
+                                    onDeclineOffer = viewModel::declineOffer,
+                                    showOffersInline = isExpanded,
+                                    onMarkRiderComing = viewModel::markRiderComing,
+                                    onOpenChat = viewModel::openChat,
+                                    onCancelRide = { accountName, reason ->
+                                        viewModel.cancelActiveRide(UserRole.RIDER, reason, accountName)
+                                    },
+                                    onSubmitRating = viewModel::submitRating,
+                                    onDismissCompleted = viewModel::dismissCompletedCard
                                 )
                             } else {
-                                Modifier
-                            }
-                            Surface(
-                                shape = if (isExpanded) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                                color = CoalSurface,
-                                border = BorderStroke(1.dp, CoalBorder),
-                                shadowElevation = 12.dp,
-                                modifier = sheetMod.then(sheetInsetMod)
-                            ) {
-                                if (role == UserRole.RIDER) {
-                                    RiderFlowSheet(
-                                        draft = draft,
-                                        activeRide = activeRiderRide,
-                                        offers = activeOffers,
-                                        offerSort = offerSort,
-                                        nearbyDriverCount = nearbyDrivers.size,
-                                        unreadChatCount = unreadChatCount,
-                                        isBusy = isBusy,
-                                        currentAccountName = profile.displayName,
-                                        homePlace = homePlace,
-                                        workPlace = workPlace,
-                                        lastRideSnapshot = lastRideSnapshot,
-                                        placeSearchResults = placeSearchResults,
-                                        isSearchingPlaces = isSearchingPlaces,
-                                        onUpdatePickup = viewModel::updatePickup,
-                                        onUpdateDropoff = viewModel::updateDropoff,
-                                        onSelectVehicleType = viewModel::selectDraftVehicleType,
-                                        onSelectPaymentMethod = viewModel::selectDraftPaymentMethod,
-                                        onSaveHomePlace = viewModel::saveHomePlace,
-                                        onSaveWorkPlace = viewModel::saveWorkPlace,
-                                        onRebookLastRide = viewModel::rebookLastRide,
-                                        onSearchPlaces = { q -> viewModel.searchPlaces(q, appLanguage.code) },
-                                        onClearPlaceSearch = viewModel::clearPlaceSearch,
-                                        onPickOnMap = viewModel::startMapPick,
-                                        onUseCurrentLocationAsPickup = { viewModel.useCurrentLocationAsPickup(appLanguage.code) },
-                                        onUseCurrentLocationAsHome = { viewModel.useCurrentLocationAsSavedPlace(isHome = true, languageCode = appLanguage.code) },
-                                        onUseCurrentLocationAsWork = { viewModel.useCurrentLocationAsSavedPlace(isHome = false, languageCode = appLanguage.code) },
-                                        onAdjustDraftFare = viewModel::adjustDraftFare,
-                                        onToggleAutoAccept = viewModel::toggleAutoAcceptOffer,
-                                        onUpdateDraftNote = viewModel::updateDraftNote,
-                                        nearestCarEtaMin = nearestPickupEtaByVehicle.first,
-                                        nearestMotoEtaMin = nearestPickupEtaByVehicle.second,
-                                        openPickupTrigger = openPickupTrigger,
-                                        openDropoffTrigger = openDropoffTrigger,
-                                        onRequestRide = {
-                                            val grantedNow = hasLocationPermission ||
-                                                ContextCompat.checkSelfPermission(
-                                                    context, Manifest.permission.ACCESS_FINE_LOCATION
-                                                ) == PackageManager.PERMISSION_GRANTED ||
-                                                ContextCompat.checkSelfPermission(
-                                                    context, Manifest.permission.ACCESS_COARSE_LOCATION
-                                                ) == PackageManager.PERMISSION_GRANTED
-                                            if (grantedNow) {
-                                                viewModel.onLocationPermissionResult(true)
-                                                viewModel.requestRide()
-                                            } else {
-                                                pendingRideAfterLocation = true
-                                                permissionLauncher.launch(
-                                                    arrayOf(
-                                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                        Manifest.permission.ACCESS_FINE_LOCATION
-                                                    )
-                                                )
-                                            }
-                                        },
-                                        onBumpActiveFare = viewModel::bumpActiveRideFare,
-                                        onSelectSort = viewModel::setOfferSort,
-                                        onAcceptOffer = viewModel::acceptOffer,
-                                        onDeclineOffer = viewModel::declineOffer,
-                                        showOffersInline = isExpanded,
-                                        onMarkRiderComing = viewModel::markRiderComing,
-                                        onOpenChat = viewModel::openChat,
-                                        onCancelRide = { accountName, reason ->
-                                            viewModel.cancelActiveRide(UserRole.RIDER, reason, accountName)
-                                        },
-                                        onSubmitRating = viewModel::submitRating,
-                                        onDismissCompleted = viewModel::dismissCompletedCard
-                                    )
-                                } else {
-                                    DriverFlowSheet(
-                                        profile = profile,
-                                        isProfileLoading = isProfileLoading,
-                                        dashboardStats = captainDashboardStats,
-                                        currencyLabel = pricingConfig.currencyLabel,
-                                        enforceSubscription = pricingConfig.enforceSubscription,
-                                        monthlySubscriptionFee = pricingConfig.monthlySubscriptionFee,
-                                        isOnline = driverOnline,
-                                        geohashCell = geohashCell,
-                                        radarRides = openRadarRides,
-                                        activeRide = activeDriverRide,
-                                        unreadChatCount = unreadChatCount,
-                                        isBusy = isBusy,
-                                        offerExpiries = driverOfferExpiries,
-                                        captainOffers = myDriverOffers,
-                                        onToggleOnline = viewModel::setDriverOnline,
-                                        onAcceptAtRiderFare = viewModel::acceptRideAtRiderFare,
-                                        onSendOffer = viewModel::submitDriverOffer,
-                                        onAdvanceTrip = viewModel::advanceDriverTrip,
-                                        onOpenChat = viewModel::openChat,
-                                        onCancelRide = { accountName, reason ->
-                                            viewModel.cancelActiveRide(UserRole.DRIVER, reason, accountName)
-                                        },
-                                        onSubmitRiderRating = { ride, stars ->
-                                            viewModel.submitAnonymousRating(ride, UserRole.DRIVER, stars)
-                                        },
-                                        onDismissCompleted = viewModel::dismissDriverCompletedCard
-                                    )
-                                }
+                                DriverFlowSheet(
+                                    profile = profile,
+                                    isProfileLoading = isProfileLoading,
+                                    dashboardStats = captainDashboardStats,
+                                    currencyLabel = pricingConfig.currencyLabel,
+                                    enforceSubscription = pricingConfig.enforceSubscription,
+                                    monthlySubscriptionFee = pricingConfig.monthlySubscriptionFee,
+                                    isOnline = driverOnline,
+                                    geohashCell = geohashCell,
+                                    radarRides = openRadarRides,
+                                    activeRide = activeDriverRide,
+                                    unreadChatCount = unreadChatCount,
+                                    isBusy = isBusy,
+                                    offerExpiries = driverOfferExpiries,
+                                    captainOffers = myDriverOffers,
+                                    onToggleOnline = viewModel::setDriverOnline,
+                                    onAcceptAtRiderFare = viewModel::acceptRideAtRiderFare,
+                                    onSendOffer = viewModel::submitDriverOffer,
+                                    onAdvanceTrip = viewModel::advanceDriverTrip,
+                                    onOpenChat = viewModel::openChat,
+                                    onCancelRide = { accountName, reason ->
+                                        viewModel.cancelActiveRide(UserRole.DRIVER, reason, accountName)
+                                    },
+                                    onSubmitRiderRating = { ride, stars ->
+                                        viewModel.submitAnonymousRating(ride, UserRole.DRIVER, stars)
+                                    },
+                                    onDismissCompleted = viewModel::dismissDriverCompletedCard
+                                )
                             }
                         }
 
                         if (isExpanded) {
                             Row(modifier = Modifier.fillMaxSize()) {
-                                mapContent(Modifier.weight(1f).fillMaxHeight())
-                                sheetContent(Modifier.width(sideSheetWidth).fillMaxHeight())
+                                mapContent(
+                                    Modifier.weight(1f).fillMaxHeight(),
+                                    6.dp,
+                                    1f,
+                                    true
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(0.dp),
+                                    color = CoalSurface,
+                                    border = BorderStroke(1.dp, CoalBorder),
+                                    shadowElevation = 12.dp,
+                                    modifier = Modifier
+                                        .width(sideSheetWidth)
+                                        .fillMaxHeight()
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(
+                                                WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom
+                                            )
+                                        )
+                                ) {
+                                    sheetBodyContent()
+                                }
                             }
                         } else {
-                            val hasFloatingOffers = role == UserRole.RIDER &&
-                                activeRiderRide?.statusEnum == RideStatus.OPEN &&
-                                activeOffers.isNotEmpty()
-                            Column(modifier = Modifier.fillMaxSize()) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val density = LocalDensity.current
+                                val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                                val topSafePx = WindowInsets.safeDrawing.getTop(density).toFloat()
+                                var topRowHeightPx by remember {
+                                    mutableIntStateOf(with(density) { 52.dp.toPx() }.toInt())
+                                }
+
+                                val collapsedHeightPx = with(density) {
+                                    (if (isShortLandscape) 58.dp else 66.dp).toPx()
+                                }.coerceAtMost(totalHeightPx * 0.35f)
+                                val halfHeightPx = (totalHeightPx * (if (hasFloatingOffers) 0.33f else 0.45f))
+                                    .coerceIn(
+                                        collapsedHeightPx + with(density) { 80.dp.toPx() },
+                                        totalHeightPx * 0.62f
+                                    )
+                                val expandedTopClearancePx = topSafePx + topRowHeightPx.toFloat() + with(density) { 8.dp.toPx() }
+                                val expandedHeightPx = (totalHeightPx - expandedTopClearancePx)
+                                    .coerceAtLeast(halfHeightPx + with(density) { 64.dp.toPx() })
+
+                                var sheetDetent by remember { mutableStateOf(PortraitSheetDetent.HALF) }
+                                val sheetHeightPx = remember { Animatable(halfHeightPx) }
+                                var isDraggingSheet by remember { mutableStateOf(false) }
+
+                                val currentCollapsed by rememberUpdatedState(collapsedHeightPx)
+                                val currentHalf by rememberUpdatedState(halfHeightPx)
+                                val currentExpanded by rememberUpdatedState(expandedHeightPx)
+
+                                fun settleSheetWithVelocity(velocityY: Float) {
+                                    val c = currentCollapsed
+                                    val h = currentHalf
+                                    val e = currentExpanded
+                                    val cur = sheetHeightPx.value
+                                    val targetDetent = when {
+                                        velocityY < -750f -> if (cur < h) PortraitSheetDetent.HALF else PortraitSheetDetent.EXPANDED
+                                        velocityY > 750f -> if (cur > h) PortraitSheetDetent.HALF else PortraitSheetDetent.COLLAPSED
+                                        else -> {
+                                            val projected = (cur - velocityY * 0.12f).coerceIn(c, e)
+                                            listOf(
+                                                PortraitSheetDetent.COLLAPSED to c,
+                                                PortraitSheetDetent.HALF to h,
+                                                PortraitSheetDetent.EXPANDED to e
+                                            ).minByOrNull { abs(it.second - projected) }?.first
+                                                ?: PortraitSheetDetent.HALF
+                                        }
+                                    }
+                                    sheetDetent = targetDetent
+                                    val targetPx = when (targetDetent) {
+                                        PortraitSheetDetent.COLLAPSED -> c
+                                        PortraitSheetDetent.HALF -> h
+                                        PortraitSheetDetent.EXPANDED -> e
+                                    }
+                                    scope.launch {
+                                        sheetHeightPx.animateTo(
+                                            targetValue = targetPx,
+                                            initialVelocity = -velocityY,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.86f,
+                                                stiffness = 380f
+                                            )
+                                        )
+                                    }
+                                }
+
+                                LaunchedEffect(collapsedHeightPx, halfHeightPx, expandedHeightPx) {
+                                    if (!isDraggingSheet) {
+                                        val target = when (sheetDetent) {
+                                            PortraitSheetDetent.COLLAPSED -> collapsedHeightPx
+                                            PortraitSheetDetent.HALF -> halfHeightPx
+                                            PortraitSheetDetent.EXPANDED -> expandedHeightPx
+                                        }
+                                        if (abs(sheetHeightPx.value - target) > 1f) {
+                                            sheetHeightPx.animateTo(
+                                                targetValue = target,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                var wasPickingOnMap by remember { mutableStateOf(false) }
+                                LaunchedEffect(mapPickTarget) {
+                                    if (mapPickTarget != MapPickTarget.NONE) {
+                                        wasPickingOnMap = true
+                                        sheetDetent = PortraitSheetDetent.COLLAPSED
+                                        sheetHeightPx.animateTo(
+                                            targetValue = currentCollapsed,
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+                                        )
+                                    } else if (wasPickingOnMap) {
+                                        wasPickingOnMap = false
+                                        sheetDetent = PortraitSheetDetent.HALF
+                                        sheetHeightPx.animateTo(
+                                            targetValue = currentHalf,
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                                        )
+                                    }
+                                }
+
+                                val sheetNestedScroll = remember(scope) {
+                                    object : NestedScrollConnection {
+                                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                            val dy = available.y
+                                            if (dy < 0f && sheetHeightPx.value < currentExpanded - 0.5f) {
+                                                isDraggingSheet = true
+                                                val next = (sheetHeightPx.value - dy).coerceIn(currentCollapsed, currentExpanded)
+                                                val consumedHeight = next - sheetHeightPx.value
+                                                scope.launch { sheetHeightPx.snapTo(next) }
+                                                return Offset(0f, -consumedHeight)
+                                            }
+                                            return Offset.Zero
+                                        }
+
+                                        override fun onPostScroll(
+                                            consumed: Offset,
+                                            available: Offset,
+                                            source: NestedScrollSource
+                                        ): Offset {
+                                            val dy = available.y
+                                            if (dy > 0f && sheetHeightPx.value > currentCollapsed + 0.5f) {
+                                                isDraggingSheet = true
+                                                val next = (sheetHeightPx.value - dy).coerceIn(currentCollapsed, currentExpanded)
+                                                val consumedHeight = next - sheetHeightPx.value
+                                                scope.launch { sheetHeightPx.snapTo(next) }
+                                                return Offset(0f, -consumedHeight)
+                                            }
+                                            return Offset.Zero
+                                        }
+
+                                        override suspend fun onPreFling(available: Velocity): Velocity {
+                                            if (isDraggingSheet && available.y < 0f && sheetHeightPx.value < currentExpanded - 0.5f) {
+                                                isDraggingSheet = false
+                                                settleSheetWithVelocity(available.y)
+                                                return available
+                                            }
+                                            return Velocity.Zero
+                                        }
+
+                                        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                                            if (isDraggingSheet) {
+                                                isDraggingSheet = false
+                                                val atTopResting = abs(sheetHeightPx.value - currentExpanded) < 1f && available.y <= 0f
+                                                if (!atTopResting) {
+                                                    settleSheetWithVelocity(available.y)
+                                                    return available
+                                                } else {
+                                                    sheetDetent = PortraitSheetDetent.EXPANDED
+                                                }
+                                            }
+                                            return Velocity.Zero
+                                        }
+                                    }
+                                }
+
+                                val currentSheetHeightPx = sheetHeightPx.value.coerceIn(collapsedHeightPx, expandedHeightPx)
+                                val currentSheetHeightDp = with(density) { currentSheetHeightPx.toDp() }
+                                val expandFraction = ((currentSheetHeightPx - halfHeightPx) /
+                                    (expandedHeightPx - halfHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                val mapControlsAlpha = (1f - expandFraction * 2.2f).coerceIn(0f, 1f)
+                                val routeCardAlpha = (1f - expandFraction * 1.9f).coerceIn(0f, 1f)
+                                val collapseOpenFraction = ((currentSheetHeightPx - collapsedHeightPx) /
+                                    (halfHeightPx - collapsedHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                val bodyAlpha = ((collapseOpenFraction - 0.06f) / 0.34f).coerceIn(0f, 1f)
+                                val peekSummaryAlpha = (1f - collapseOpenFraction * 2.5f).coerceIn(0f, 1f)
+
+                                // Layer 0: Constant full-bleed map (never re-measures during sheet drag)
                                 mapContent(
-                                    Modifier
-                                        .weight(if (hasFloatingOffers) 0.68f else 0.56f)
-                                        .fillMaxWidth()
+                                    Modifier.fillMaxSize(),
+                                    currentSheetHeightDp,
+                                    mapControlsAlpha,
+                                    false
                                 )
-                                sheetContent(
-                                    Modifier
-                                        .weight(if (hasFloatingOffers) 0.32f else 0.44f)
+
+                                // Layer 1: Compact Route Summary Card + Floating Offers right below top bar
+                                if (routeCardAlpha > 0.02f) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .align(Alignment.TopCenter)
+                                            .zIndex(1f)
+                                            .windowInsetsPadding(
+                                                WindowInsets.safeDrawing.only(
+                                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                                )
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                                            .graphicsLayer { alpha = routeCardAlpha },
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Spacer(Modifier.height(with(density) { topRowHeightPx.toDp() } + 4.dp))
+                                        topRouteAndOffersBlock()
+                                    }
+                                }
+
+                                // Layer 2: Smooth Spring-Draggable Bottom Sheet
+                                Surface(
+                                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                                    color = CoalSurface,
+                                    border = BorderStroke(1.dp, CoalBorder),
+                                    shadowElevation = 16.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .zIndex(2f)
                                         .fillMaxWidth()
-                                        .heightIn(min = if (hasFloatingOffers) 150.dp else portraitMinSheetHeight)
-                                )
+                                        .height(currentSheetHeightDp)
+                                ) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        // Pinned Interactive Handle Header (always reachable to pull down or pull all the way up)
+                                        val isAr = appLanguage.isRtl
+                                        val handleDragState = rememberDraggableState { delta ->
+                                            val next = (sheetHeightPx.value - delta).coerceIn(currentCollapsed, currentExpanded)
+                                            scope.launch { sheetHeightPx.snapTo(next) }
+                                        }
+                                        val collapsedDotColor = when {
+                                            role == UserRole.DRIVER -> if (driverOnline) SignalGreen else TextSecondary
+                                            activeRiderRide != null -> SignalGreen
+                                            else -> EmberOrangeGlow
+                                        }
+                                        val collapsedSummaryText = when {
+                                            role == UserRole.DRIVER && activeDriverRide != null ->
+                                                "${activeDriverRide!!.pickupName} → ${activeDriverRide!!.dropoffName}"
+                                            role == UserRole.DRIVER && driverOnline ->
+                                                if (isAr) "أونلاين · ${openRadarRides.size} طلب قريب"
+                                                else "Online · ${openRadarRides.size} nearby request(s)"
+                                            role == UserRole.DRIVER ->
+                                                if (isAr) "أوفلاين · اسحب لأعلى للتشغيل"
+                                                else "Offline · Pull up to go online"
+                                            activeRiderRide != null ->
+                                                if (isAr) "رحلة نشطة · ${"%.0f".format(activeRiderRide!!.riderOfferFare)} ${pricingConfig.currencyLabel}"
+                                                else "Active trip · ${"%.0f".format(activeRiderRide!!.riderOfferFare)} ${pricingConfig.currencyLabel}"
+                                            else -> {
+                                                val vName = if (draft.vehicleType == VehicleType.CAR) {
+                                                    if (isAr) "توصيلة عربية" else "Ride"
+                                                } else {
+                                                    if (isAr) "موتوسيكل" else "Moto"
+                                                }
+                                                "$vName · ~${"%.0f".format(draft.riderOfferFare)} ${pricingConfig.currencyLabel}"
+                                            }
+                                        }
+
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .draggable(
+                                                    orientation = Orientation.Vertical,
+                                                    state = handleDragState,
+                                                    onDragStarted = { isDraggingSheet = true },
+                                                    onDragStopped = { velocity ->
+                                                        isDraggingSheet = false
+                                                        settleSheetWithVelocity(velocity)
+                                                    }
+                                                )
+                                                .clickable {
+                                                    val next = when (sheetDetent) {
+                                                        PortraitSheetDetent.COLLAPSED -> PortraitSheetDetent.HALF
+                                                        PortraitSheetDetent.HALF -> PortraitSheetDetent.EXPANDED
+                                                        PortraitSheetDetent.EXPANDED -> PortraitSheetDetent.HALF
+                                                    }
+                                                    sheetDetent = next
+                                                    val target = when (next) {
+                                                        PortraitSheetDetent.COLLAPSED -> currentCollapsed
+                                                        PortraitSheetDetent.HALF -> currentHalf
+                                                        PortraitSheetDetent.EXPANDED -> currentExpanded
+                                                    }
+                                                    scope.launch {
+                                                        sheetHeightPx.animateTo(
+                                                            targetValue = target,
+                                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                                                        )
+                                                    }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                                .testTag("sheet_drag_handle"),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(44.dp)
+                                                    .height(4.5.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(
+                                                        if (isDraggingSheet) EmberOrangeGlow else CoalBorder
+                                                    )
+                                            )
+                                            if (peekSummaryAlpha > 0.05f) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .graphicsLayer { alpha = peekSummaryAlpha },
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(collapsedDotColor)
+                                                        )
+                                                        Text(
+                                                            text = collapsedSummaryText,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                        contentDescription = if (isAr) "رفع النافذة" else "Expand sheet",
+                                                        tint = EmberOrangeGlow,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (sheetDetent == PortraitSheetDetent.EXPANDED) {
+                                                            Icons.Rounded.KeyboardArrowDown
+                                                        } else {
+                                                            Icons.Rounded.KeyboardArrowUp
+                                                        },
+                                                        contentDescription = if (sheetDetent == PortraitSheetDetent.EXPANDED) {
+                                                            if (isAr) "سحب لأسفل" else "Collapse sheet"
+                                                        } else {
+                                                            if (isAr) "سحب لأعلى" else "Expand sheet"
+                                                        },
+                                                        tint = TextSecondary.copy(alpha = 0.7f),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .nestedScroll(sheetNestedScroll)
+                                                .graphicsLayer { alpha = bodyAlpha }
+                                        ) {
+                                            if (bodyAlpha > 0.02f) {
+                                                sheetBodyContent()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Layer 3: Pinned Top Header Bar (stays clean at the very top edge even when sheet is fully expanded)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.TopCenter)
+                                        .zIndex(3f)
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(
+                                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                            )
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 2.dp)
+                                ) {
+                                    topHeaderRow(Modifier.onSizeChanged { topRowHeightPx = it.height })
+                                }
                             }
                         }
                     }
@@ -1391,9 +1818,12 @@ fun EmberAppShell(
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .displayCutoutPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             if (alertText != null) {
                 Surface(
@@ -1671,6 +2101,12 @@ private fun tabLabel(tab: AppTab, strings: AppStrings): String = when (tab) {
     AppTab.TRIPS -> strings.tabTrips
     AppTab.ACCOUNT -> strings.tabAccount
     AppTab.ADMIN -> strings.tabAdmin
+}
+
+private enum class PortraitSheetDetent {
+    COLLAPSED,
+    HALF,
+    EXPANDED
 }
 
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
