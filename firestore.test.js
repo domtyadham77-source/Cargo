@@ -677,7 +677,7 @@ test("Pricing maxFare/motoMaxFare and 15-character single-use recovery codes are
   const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
   const anonDb = testEnv.unauthenticatedContext().firestore();
 
-  // Admin can save Car (25-60) and Motorcycle (15-40) fare bounds with subscription enforced
+  // Admin can save Car (25-60), El-Mostakbal (25-50), and Motorcycle (15-40) fare bounds with subscription enforced
   await assertSucceeds(
     adminDb.collection("config").doc("pricing").set({
       baseFare: 15,
@@ -685,6 +685,8 @@ test("Pricing maxFare/motoMaxFare and 15-character single-use recovery codes are
       perMinRate: 1,
       minFare: 25,
       maxFare: 60,
+      mostakbalMinFare: 25,
+      mostakbalMaxFare: 50,
       surgeMultiplier: 1.0,
       currencyLabel: "EGP",
       motoBaseFare: 8,
@@ -695,6 +697,31 @@ test("Pricing maxFare/motoMaxFare and 15-character single-use recovery codes are
       monthlySubscriptionFee: 100,
       enforceSubscription: true,
       updatedAt: pastDate(100),
+    })
+  );
+
+  // Admin cannot save inverted El-Mostakbal min/max bounds (max < min)
+  await assertFails(
+    adminDb.collection("config").doc("pricing").set({
+      baseFare: 15,
+      perKmRate: 7,
+      perMinRate: 1,
+      minFare: 25,
+      maxFare: 60,
+      mostakbalMinFare: 55,
+      mostakbalMaxFare: 40,
+      surgeMultiplier: 1.0,
+      currencyLabel: "EGP",
+      updatedAt: pastDate(90),
+    })
+  );
+
+  // Non-admin cannot modify pricing config
+  await assertFails(
+    aliceDb.collection("config").doc("pricing").update({
+      mostakbalMinFare: 10,
+      mostakbalMaxFare: 20,
+      updatedAt: pastDate(80),
     })
   );
 
@@ -1233,3 +1260,99 @@ test("Users can sync own email; Admin can reduce subscriptions and toggle per-Ca
     })
   );
 });
+
+test("Seasonal app theme config (/config/theme) is admin-write only with strict enum validation", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDb.collection("config").doc("theme").get());
+  await assertFails(
+    unauthDb.collection("config").doc("theme").set({
+      activeTheme: "ramadan",
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Non-admin cannot write or list config
+  await assertFails(
+    riderDb.collection("config").doc("theme").set({
+      activeTheme: "ramadan",
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertFails(riderDb.collection("config").get());
+
+  // Unverified admin email cannot write
+  const unverifiedAdminDb = testEnv.authenticatedContext("fake_admin_uid", {
+    email: "domtyadham77@gmail.com",
+    email_verified: false,
+  }).firestore();
+  await assertFails(
+    unverifiedAdminDb.collection("config").doc("theme").set({
+      activeTheme: "ramadan",
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Admin cannot write invalid theme ID or unexpected extra fields
+  await assertFails(
+    adminDb.collection("config").doc("theme").set({
+      activeTheme: "halloween",
+      updatedAt: pastDate(10),
+    })
+  );
+  await assertFails(
+    adminDb.collection("config").doc("theme").set({
+      activeTheme: "ramadan",
+      autoSchedule: true,
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Admin can write each valid seasonal theme
+  for (const theme of ["ramadan", "eid_fitr", "eid_adha", "standard"]) {
+    await assertSucceeds(
+      adminDb.collection("config").doc("theme").set({
+        activeTheme: theme,
+        updatedAt: pastDate(10),
+      })
+    );
+  }
+
+  // Signed-in users can read /config/theme
+  await assertSucceeds(riderDb.collection("config").doc("theme").get());
+
+  // Nobody (including admin) can delete /config/theme
+  await assertFails(adminDb.collection("config").doc("theme").delete());
+});
+
+test("Users can delete their own profile for Play account deletion compliance, but cannot delete others", async () => {
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertSucceeds(
+    riderDb.collection("users").doc(RIDER_UID).set({
+      userId: RIDER_UID,
+      displayName: "Self Delete Rider",
+      preferredRole: "RIDER",
+      ratingAvg: 5.0,
+      ratingCount: 0,
+      totalTrips: 0,
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Another signed-in user cannot delete someone else's profile
+  await assertFails(strangerDb.collection("users").doc(RIDER_UID).delete());
+
+  // Owner can delete their own profile
+  await assertSucceeds(riderDb.collection("users").doc(RIDER_UID).delete());
+});
+
+

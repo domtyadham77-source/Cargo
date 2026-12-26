@@ -131,12 +131,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["baseFare", "perKmRate", "perMinRate", "minFare", "surgeMultiplier", "currencyLabel", "updatedAt"]
+    },
+    "ThemeConfig": {
+      "title": "ThemeConfig",
+      "description": "Global seasonal app theme selection managed strictly by admin.",
+      "type": "object",
+      "properties": {
+        "activeTheme": { "type": "string", "enum": ["standard", "ramadan", "eid_fitr", "eid_adha"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activeTheme", "updatedAt"]
     }
   },
   "firestore": {
     "/config/pricing": {
       "schema": { "$ref": "#/entities/PricingConfig" },
       "description": "Admin-managed live ride pricing configuration."
+    },
+    "/config/theme": {
+      "schema": { "$ref": "#/entities/ThemeConfig" },
+      "description": "Admin-managed global seasonal app theme applied to all users on next launch."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiPeople
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.GpsOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -99,12 +100,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -124,6 +128,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.GpsSignalStatus
 import com.example.data.RideStatus
 import com.example.data.UiState
 import com.example.data.UserRole
@@ -144,6 +149,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.ChatBottomSheet
+import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DriverFlowSheet
 import com.example.ui.screens.ReleaseUpdateAndMaintenanceGate
 import com.example.ui.screens.RiderFloatingOffersStack
@@ -160,7 +166,9 @@ import com.example.ui.theme.CoalVoid
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
+import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalAmberContainer
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
@@ -174,6 +182,7 @@ import kotlin.math.abs
 fun EmberAppShell(
     viewModel: EmberViewModel,
     userEmail: String,
+    splashDismissed: Boolean = true,
     onToggleLanguage: () -> Unit = {},
     onInitialProfileSettled: () -> Unit = {}
 ) {
@@ -194,6 +203,13 @@ fun EmberAppShell(
     val driverOnline by viewModel.driverOnline.collectAsStateWithLifecycle()
     val hasLocationPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
     val currentLocation by viewModel.currentLocation.collectAsStateWithLifecycle()
+    val gpsSignalStatus by viewModel.gpsSignalStatus.collectAsStateWithLifecycle()
+    var dismissedWeakGpsBanner by remember { mutableStateOf(false) }
+    LaunchedEffect(gpsSignalStatus) {
+        if (gpsSignalStatus is GpsSignalStatus.Locked || gpsSignalStatus is GpsSignalStatus.Searching) {
+            dismissedWeakGpsBanner = false
+        }
+    }
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val offerSort by viewModel.offerSort.collectAsStateWithLifecycle()
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
@@ -212,6 +228,7 @@ fun EmberAppShell(
     val captainDocs by viewModel.captainDocs.collectAsStateWithLifecycle()
     val pricingConfig by viewModel.pricingConfig.collectAsStateWithLifecycle()
     val appReleaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
+    val activeRemoteTheme by viewModel.activeRemoteTheme.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsers.collectAsStateWithLifecycle()
     val adminRides by viewModel.adminRides.collectAsStateWithLifecycle()
     val adminReviews by viewModel.adminReviews.collectAsStateWithLifecycle()
@@ -248,6 +265,7 @@ fun EmberAppShell(
     }
 
     val profile = (profileState as? UiState.Success)?.data ?: viewModel.currentProfileOrDefault()
+    val needsProfileCompletion = !isProfileLoading && profile.requiresProfileCompletion(viewModel.isAdmin)
 
     var hasNotificationPermission by remember {
         mutableStateOf(CargoNotifier.hasNotificationPermission(context))
@@ -294,7 +312,7 @@ fun EmberAppShell(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(splashDismissed, needsProfileCompletion) {
         CargoNotifier.ensureChannels(context)
         CargoBackgroundSyncWorker.schedulePeriodic(context)
         hasNotificationPermission = CargoNotifier.hasNotificationPermission(context)
@@ -304,6 +322,8 @@ fun EmberAppShell(
             context, Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         viewModel.onLocationPermissionResult(alreadyGranted)
+        if (!splashDismissed || needsProfileCompletion) return@LaunchedEffect
+        delay(420L)
         if (!alreadyGranted) {
             permissionLauncher.launch(
                 arrayOf(
@@ -324,8 +344,14 @@ fun EmberAppShell(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                CargoBackgroundSyncWorker.runOnceNow(context, delaySeconds = 10L)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.retryGpsFix()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    CargoBackgroundSyncWorker.runOnceNow(context, delaySeconds = 10L)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -570,7 +596,7 @@ fun EmberAppShell(
         }
     }
 
-    BackHandler(enabled = isChatOpen || selectedTab != AppTab.MAP) {
+    BackHandler(enabled = !needsProfileCompletion && (isChatOpen || selectedTab != AppTab.MAP)) {
         if (isChatOpen) viewModel.closeChat()
         else viewModel.selectTab(AppTab.MAP)
     }
@@ -588,7 +614,7 @@ fun EmberAppShell(
             LatLng(activeRiderRide!!.dropoffLat, activeRiderRide!!.dropoffLng)
         role == UserRole.DRIVER && activeDriverRide != null ->
             LatLng(activeDriverRide!!.dropoffLat, activeDriverRide!!.dropoffLng)
-        role == UserRole.RIDER -> LatLng(draft.dropoff.lat, draft.dropoff.lng)
+        role == UserRole.RIDER -> draft.dropoff?.let { LatLng(it.lat, it.lng) }
         else -> null
     }
     val driverLivePos = when {
@@ -614,6 +640,27 @@ fun EmberAppShell(
             (maxWidth * 0.43f).coerceIn(248.dp, 380.dp)
         }
 
+        if (needsProfileCompletion) {
+            CompleteProfileScreen(
+                profile = profile,
+                email = userEmail,
+                docsStore = viewModel.captainDocsStore,
+                initialCaptainDocs = captainDocs,
+                isBusy = isBusy,
+                onToggleLanguage = onToggleLanguage,
+                onSubmit = viewModel::completeOnboardingProfile,
+                onSignOut = {
+                    TripTrackingService.stop(context)
+                    CargoBackgroundSyncWorker.cancel(context)
+                    signOutUser(
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        beforeSignOut = { viewModel.cleanupBeforeSignOut() }
+                    )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
         Scaffold(
             containerColor = CoalVoid,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -730,7 +777,7 @@ fun EmberAppShell(
                                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         Image(
-                                            painter = painterResource(id = R.drawable.ic_cargo_icon_art_1797992455647),
+                                            painter = painterResource(id = LocalAppTheme.current.inAppLogoRes),
                                             contentDescription = strings.appName,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -758,10 +805,19 @@ fun EmberAppShell(
                                         currentLanguage = appLanguage,
                                         onToggle = onToggleLanguage
                                     )
+                                    val isGpsWeakOrOff = hasLocationPermission &&
+                                        (gpsSignalStatus is GpsSignalStatus.WeakSignal || gpsSignalStatus is GpsSignalStatus.LocationServicesOff)
                                     Surface(
                                         shape = CircleShape,
                                         color = CoalSurface.copy(alpha = 0.96f),
-                                        border = BorderStroke(1.dp, if (hasLocationPermission) AzureBlue.copy(alpha = 0.55f) else CoalBorder),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            when {
+                                                isGpsWeakOrOff -> SignalAmber.copy(alpha = 0.8f)
+                                                hasLocationPermission -> AzureBlue.copy(alpha = 0.55f)
+                                                else -> CoalBorder
+                                            }
+                                        ),
                                         shadowElevation = 6.dp
                                     ) {
                                         IconButton(
@@ -774,15 +830,22 @@ fun EmberAppShell(
                                                         )
                                                     )
                                                     !isDeviceLocationEnabled(context) -> showEnableGpsDialog = true
-                                                    else -> viewModel.recenterGps()
+                                                    else -> {
+                                                        dismissedWeakGpsBanner = false
+                                                        viewModel.recenterGps()
+                                                    }
                                                 }
                                             },
                                             modifier = Modifier.testTag("gps_recenter_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.MyLocation,
+                                                imageVector = if (isGpsWeakOrOff) Icons.Rounded.GpsOff else Icons.Rounded.MyLocation,
                                                 contentDescription = "Center GPS",
-                                                tint = if (hasLocationPermission) AzureBlueGlow else MaterialTheme.colorScheme.onSurface,
+                                                tint = when {
+                                                    isGpsWeakOrOff -> SignalAmber
+                                                    hasLocationPermission -> AzureBlueGlow
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -889,31 +952,38 @@ fun EmberAppShell(
                                                             modifier = Modifier.size(18.dp)
                                                         )
                                                         Text(
-                                                            text = draft.dropoff.name,
+                                                            text = draft.dropoff?.name
+                                                                ?: if (isAr) "إلى أين؟ حدد وجهتك" else "Where to? Choose destination",
                                                             style = MaterialTheme.typography.titleSmall,
-                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            color = if (draft.dropoff != null) {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            } else {
+                                                                TextSecondary
+                                                            },
                                                             fontWeight = FontWeight.SemiBold,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.weight(1f)
                                                         )
-                                                        Surface(
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            color = EmberOrangeContainer,
-                                                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
-                                                        ) {
-                                                            Text(
-                                                                text = if (isAr) {
-                                                                    "~${draft.activeVehicleEtaMinutes} د · ${"%.1f".format(draft.distanceKm)} كم"
-                                                                } else {
-                                                                    "~${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
-                                                                },
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = EmberOrangeGlow,
-                                                                fontWeight = FontWeight.Bold,
-                                                                maxLines = 1,
-                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                            )
+                                                        if (draft.dropoff != null) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(999.dp),
+                                                                color = EmberOrangeContainer,
+                                                                border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f))
+                                                            ) {
+                                                                Text(
+                                                                    text = if (isAr) {
+                                                                        "~${draft.activeVehicleEtaMinutes} د · ${"%.1f".format(draft.distanceKm)} كم"
+                                                                    } else {
+                                                                        "~${draft.activeVehicleEtaMinutes} min · ${"%.1f".format(draft.distanceKm)} km"
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = EmberOrangeGlow,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                     IconButton(
@@ -930,9 +1000,11 @@ fun EmberAppShell(
                                                 }
                                             }
                                             IconButton(
+                                                enabled = draft.dropoff != null,
                                                 onClick = {
+                                                    val currentDropoff = draft.dropoff ?: return@IconButton
                                                     val oldPickup = draft.pickup
-                                                    viewModel.updatePickup(draft.dropoff)
+                                                    viewModel.updatePickup(currentDropoff)
                                                     viewModel.updateDropoff(oldPickup)
                                                 },
                                                 modifier = Modifier.testTag("swap_locations_button")
@@ -947,7 +1019,11 @@ fun EmberAppShell(
                                                     Icon(
                                                         imageVector = Icons.Rounded.SwapVert,
                                                         contentDescription = if (isAr) "تبديل الاتجاه" else "Swap pickup and drop-off",
-                                                        tint = EmberOrangeGlow,
+                                                        tint = if (draft.dropoff != null) {
+                                                            EmberOrangeGlow
+                                                        } else {
+                                                            TextSecondary.copy(alpha = 0.45f)
+                                                        },
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
@@ -976,8 +1052,9 @@ fun EmberAppShell(
                             Modifier,
                             Dp,
                             Float,
-                            Boolean
-                        ) -> Unit = { mapMod, bottomOverlayOffsetDp, overlayAlpha, includeTopChromeInMap ->
+                            Boolean,
+                            (Boolean) -> Unit
+                        ) -> Unit = { mapMod, bottomOverlayOffsetDp, overlayAlpha, includeTopChromeInMap, onMapInteractionChanged ->
                             Box(modifier = mapMod) {
                                 LiveOsmMap(
                                     pickup = pickupLatLng,
@@ -997,6 +1074,7 @@ fun EmberAppShell(
                                     fitTrigger = cameraFitTrigger,
                                     recenterTrigger = cameraRecenterTrigger,
                                     attributionBottomPadding = if (overlayAlpha > 0.05f) bottomOverlayOffsetDp + 6.dp else 6.dp,
+                                    onMapInteractionChanged = onMapInteractionChanged,
                                     onMapTap = { tapped ->
                                         viewModel.onMapPointSelected(tapped, appLanguage.code)
                                     }
@@ -1112,6 +1190,83 @@ fun EmberAppShell(
                                     }
                                 }
 
+                                // Weak GPS / location service warning pill (clearly informs user when signal cannot lock)
+                                val showWeakGpsPill = overlayAlpha > 0.05f &&
+                                    mapPickTarget == MapPickTarget.NONE &&
+                                    hasLocationPermission &&
+                                    !dismissedWeakGpsBanner &&
+                                    (gpsSignalStatus is GpsSignalStatus.WeakSignal || gpsSignalStatus is GpsSignalStatus.LocationServicesOff)
+                                if (showWeakGpsPill) {
+                                    val isAr = appLanguage.isRtl
+                                    val isOff = gpsSignalStatus is GpsSignalStatus.LocationServicesOff
+                                    val msg = when {
+                                        isOff && isAr -> "الـ GPS مقفول — فعّل خدمة الموقع لتحديد مكانك"
+                                        isOff -> "GPS is off — enable location services"
+                                        isAr -> "شبكة الـ GPS ضعيفة — مش قادرين نحدد مكانك بدقة، جرب مكان مفتوح"
+                                        else -> "Weak GPS/network signal — can't pinpoint your location yet"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = SignalAmberContainer.copy(alpha = 0.96f),
+                                        border = BorderStroke(1.2.dp, SignalAmber.copy(alpha = 0.85f)),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(
+                                                start = 12.dp,
+                                                end = 62.dp,
+                                                bottom = bottomOverlayOffsetDp + 14.dp
+                                            )
+                                            .graphicsLayer { alpha = overlayAlpha }
+                                            .testTag("weak_gps_warning_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GpsOff,
+                                                contentDescription = msg,
+                                                tint = SignalAmber,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = {
+                                                    if (isOff) {
+                                                        showEnableGpsDialog = true
+                                                    } else {
+                                                        viewModel.retryGpsFix()
+                                                    }
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (isOff) (if (isAr) "تفعيل" else "Enable") else (if (isAr) "تحديث" else "Retry"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SignalAmber,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            IconButton(onClick = { dismissedWeakGpsBanner = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = strings.cancel,
+                                                    tint = TextSecondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // Interactive tap-on-map picker banner
                                 if (mapPickTarget != MapPickTarget.NONE) {
                                     val isAr = appLanguage.isRtl
@@ -1200,6 +1355,8 @@ fun EmberAppShell(
                                     nearestMotoEtaMin = nearestPickupEtaByVehicle.second,
                                     openPickupTrigger = openPickupTrigger,
                                     openDropoffTrigger = openDropoffTrigger,
+                                    onConsumePickupTrigger = { openPickupTrigger = 0 },
+                                    onConsumeDropoffTrigger = { openDropoffTrigger = 0 },
                                     onRequestRide = {
                                         val grantedNow = hasLocationPermission ||
                                             ContextCompat.checkSelfPermission(
@@ -1272,7 +1429,8 @@ fun EmberAppShell(
                                     Modifier.weight(1f).fillMaxHeight(),
                                     6.dp,
                                     1f,
-                                    true
+                                    true,
+                                    {}
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(0.dp),
@@ -1315,6 +1473,8 @@ fun EmberAppShell(
                                 var sheetDetent by remember { mutableStateOf(PortraitSheetDetent.HALF) }
                                 val sheetHeightPx = remember { Animatable(halfHeightPx) }
                                 var isDraggingSheet by remember { mutableStateOf(false) }
+                                var isMapHeld by remember { mutableStateOf(false) }
+                                var detentBeforeMapHold by remember { mutableStateOf<PortraitSheetDetent?>(null) }
 
                                 val currentCollapsed by rememberUpdatedState(collapsedHeightPx)
                                 val currentHalf by rememberUpdatedState(halfHeightPx)
@@ -1357,7 +1517,7 @@ fun EmberAppShell(
                                 }
 
                                 LaunchedEffect(collapsedHeightPx, halfHeightPx, expandedHeightPx) {
-                                    if (!isDraggingSheet) {
+                                    if (!isDraggingSheet && !isMapHeld) {
                                         val target = when (sheetDetent) {
                                             PortraitSheetDetent.COLLAPSED -> collapsedHeightPx
                                             PortraitSheetDetent.HALF -> halfHeightPx
@@ -1372,10 +1532,39 @@ fun EmberAppShell(
                                     }
                                 }
 
+                                LaunchedEffect(isMapHeld) {
+                                    if (isMapHeld) {
+                                        if (!isDraggingSheet && mapPickTarget == MapPickTarget.NONE && sheetDetent != PortraitSheetDetent.COLLAPSED) {
+                                            detentBeforeMapHold = sheetDetent
+                                            sheetDetent = PortraitSheetDetent.COLLAPSED
+                                            sheetHeightPx.animateTo(
+                                                targetValue = currentCollapsed,
+                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                                            )
+                                        }
+                                    } else {
+                                        val restoreDetent = detentBeforeMapHold
+                                        detentBeforeMapHold = null
+                                        if (restoreDetent != null && !isDraggingSheet && mapPickTarget == MapPickTarget.NONE) {
+                                            sheetDetent = restoreDetent
+                                            val targetPx = when (restoreDetent) {
+                                                PortraitSheetDetent.COLLAPSED -> currentCollapsed
+                                                PortraitSheetDetent.HALF -> currentHalf
+                                                PortraitSheetDetent.EXPANDED -> currentExpanded
+                                            }
+                                            sheetHeightPx.animateTo(
+                                                targetValue = targetPx,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f)
+                                            )
+                                        }
+                                    }
+                                }
+
                                 var wasPickingOnMap by remember { mutableStateOf(false) }
                                 LaunchedEffect(mapPickTarget) {
                                     if (mapPickTarget != MapPickTarget.NONE) {
                                         wasPickingOnMap = true
+                                        detentBeforeMapHold = null
                                         sheetDetent = PortraitSheetDetent.COLLAPSED
                                         sheetHeightPx.animateTo(
                                             targetValue = currentCollapsed,
@@ -1397,6 +1586,7 @@ fun EmberAppShell(
                                             val dy = available.y
                                             if (dy < 0f && sheetHeightPx.value < currentExpanded - 0.5f) {
                                                 isDraggingSheet = true
+                                                detentBeforeMapHold = null
                                                 val next = (sheetHeightPx.value - dy).coerceIn(currentCollapsed, currentExpanded)
                                                 val consumedHeight = next - sheetHeightPx.value
                                                 scope.launch { sheetHeightPx.snapTo(next) }
@@ -1413,6 +1603,7 @@ fun EmberAppShell(
                                             val dy = available.y
                                             if (dy > 0f && sheetHeightPx.value > currentCollapsed + 0.5f) {
                                                 isDraggingSheet = true
+                                                detentBeforeMapHold = null
                                                 val next = (sheetHeightPx.value - dy).coerceIn(currentCollapsed, currentExpanded)
                                                 val consumedHeight = next - sheetHeightPx.value
                                                 scope.launch { sheetHeightPx.snapTo(next) }
@@ -1463,7 +1654,9 @@ fun EmberAppShell(
                                     currentSheetHeightDp,
                                     mapControlsAlpha,
                                     false
-                                )
+                                ) { held ->
+                                    isMapHeld = held
+                                }
 
                                 // Layer 1: Compact Route Summary Card + Floating Offers right below top bar
                                 if (routeCardAlpha > 0.02f) {
@@ -1522,6 +1715,9 @@ fun EmberAppShell(
                                             activeRiderRide != null ->
                                                 if (isAr) "رحلة نشطة · ${"%.0f".format(activeRiderRide!!.riderOfferFare)} ${pricingConfig.currencyLabel}"
                                                 else "Active trip · ${"%.0f".format(activeRiderRide!!.riderOfferFare)} ${pricingConfig.currencyLabel}"
+                                            draft.dropoff == null ->
+                                                if (isAr) "موقعك جاهز · حدد وجهتك لطلب عربية"
+                                                else "Location ready · Choose destination to ride"
                                             else -> {
                                                 val vName = if (draft.vehicleType == VehicleType.CAR) {
                                                     if (isAr) "توصيلة عربية" else "Ride"
@@ -1539,7 +1735,10 @@ fun EmberAppShell(
                                                 .draggable(
                                                     orientation = Orientation.Vertical,
                                                     state = handleDragState,
-                                                    onDragStarted = { isDraggingSheet = true },
+                                                    onDragStarted = {
+                                                        isDraggingSheet = true
+                                                        detentBeforeMapHold = null
+                                                    },
                                                     onDragStopped = { velocity ->
                                                         isDraggingSheet = false
                                                         settleSheetWithVelocity(velocity)
@@ -1640,11 +1839,25 @@ fun EmberAppShell(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxWidth()
+                                                .clipToBounds()
                                                 .nestedScroll(sheetNestedScroll)
                                                 .graphicsLayer { alpha = bodyAlpha }
                                         ) {
-                                            if (bodyAlpha > 0.02f) {
-                                                sheetBodyContent()
+                                            sheetBodyContent()
+                                            if (bodyAlpha <= 0.05f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .pointerInput(Unit) {
+                                                            awaitPointerEventScope {
+                                                                while (true) {
+                                                                    awaitPointerEvent(PointerEventPass.Initial)
+                                                                        .changes
+                                                                        .forEach { it.consume() }
+                                                                }
+                                                            }
+                                                        }
+                                                )
                                             }
                                         }
                                     }
@@ -1740,6 +1953,17 @@ fun EmberAppShell(
                                 beforeSignOut = { viewModel.cleanupBeforeSignOut() }
                             )
                         },
+                        onDeleteOwnAccount = {
+                            viewModel.deleteOwnAccountAndData {
+                                TripTrackingService.stop(context)
+                                CargoBackgroundSyncWorker.cancel(context)
+                                signOutUser(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    beforeSignOut = {}
+                                )
+                            }
+                        },
                         modifier = Modifier.windowInsetsPadding(
                             WindowInsets.safeDrawing.only(
                                 if (isExpanded) {
@@ -1761,6 +1985,7 @@ fun EmberAppShell(
                             passwordResetRequests = adminPasswordResetRequests,
                             sentNotifications = adminSentNotifications,
                             releaseConfig = appReleaseConfig,
+                            activeTheme = activeRemoteTheme,
                             fcmTokenSynced = profile.fcmToken.isNotBlank(),
                             isBusy = isBusy,
                             onSavePricing = viewModel::saveAdminPricing,
@@ -1776,6 +2001,7 @@ fun EmberAppShell(
                             onSendNotification = viewModel::sendAdminNotification,
                             onDeleteNotification = viewModel::deleteAdminNotification,
                             onSaveReleaseConfig = viewModel::saveAdminReleaseConfig,
+                            onSaveTheme = viewModel::saveAdminTheme,
                             onGenerateRecoveryCode = viewModel::generateRecoveryCode,
                             onRevokeRecoveryCode = viewModel::revokeRecoveryCode,
                             modifier = Modifier.windowInsetsPadding(
@@ -1791,6 +2017,7 @@ fun EmberAppShell(
                     }
                 }
             }
+        }
         }
 
         // Animated Top Floating Alert Banner (replaces bottom snackbar so all errors/zone notices show at top)
@@ -1877,7 +2104,7 @@ fun EmberAppShell(
     }
 
     val chatRide = activeRideForChat
-    if (isChatOpen && chatRide != null && chatRide.statusEnum != RideStatus.OPEN) {
+    if (!needsProfileCompletion && isChatOpen && chatRide != null && chatRide.statusEnum != RideStatus.OPEN) {
         ChatBottomSheet(
             ride = chatRide,
             currentUserId = viewModel.currentUserId,
@@ -1889,7 +2116,7 @@ fun EmberAppShell(
     }
 
     // 5-Trip Customer App Review Modal with Google Play link
-    if (showAppReviewPrompt) {
+    if (!needsProfileCompletion && showAppReviewPrompt) {
         val isAr = appLanguage.isRtl
         var reviewStars by remember { mutableIntStateOf(5) }
         var reviewComment by remember { mutableStateOf("") }
@@ -1983,7 +2210,7 @@ fun EmberAppShell(
     }
 
     // Prompt user to turn on device Location Services (GPS) when off
-    if (showEnableGpsDialog) {
+    if (!needsProfileCompletion && showEnableGpsDialog) {
         val isAr = appLanguage.isRtl
         AlertDialog(
             onDismissRequest = { showEnableGpsDialog = false },
@@ -2029,7 +2256,7 @@ fun EmberAppShell(
         )
     }
 
-    if (pendingQuickMapTap != null) {
+    if (!needsProfileCompletion && pendingQuickMapTap != null) {
         val isAr = appLanguage.isRtl
         AlertDialog(
             onDismissRequest = viewModel::dismissQuickMapTap,

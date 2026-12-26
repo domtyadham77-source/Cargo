@@ -365,6 +365,23 @@ object ServiceArea {
     private fun isMadinatyCoord(lat: Double, lng: Double): Boolean =
         lat < 30.111 && lng >= 31.595
 
+    /**
+     * True when the coordinate lies strictly within El-Mostakbal City boundaries
+     * (all 692 El-Mostakbal residential buildings + Mostakbal gates, center, services & LRT station),
+     * excluding El Shorouk (lng >= 31.593), Obour/MIU/Nahda (lng <= 31.529), and Madinaty (lat < 30.111).
+     */
+    fun isMostakbalCity(lat: Double, lng: Double): Boolean =
+        contains(lat, lng) && lat in 30.140..30.185 && lng in 31.530..31.592
+
+    fun isTripInsideMostakbalCity(pickupLat: Double, pickupLng: Double, dropoffLat: Double, dropoffLng: Double): Boolean =
+        isMostakbalCity(pickupLat, pickupLng) && isMostakbalCity(dropoffLat, dropoffLng)
+
+    fun isTripInsideMostakbalCity(pickup: LatLng, dropoff: LatLng): Boolean =
+        isTripInsideMostakbalCity(pickup.lat, pickup.lng, dropoff.lat, dropoff.lng)
+
+    fun isTripInsideMostakbalCity(pickup: CityPlace, dropoff: CityPlace): Boolean =
+        isTripInsideMostakbalCity(pickup.lat, pickup.lng, dropoff.lat, dropoff.lng)
+
     fun zoneNameFor(lat: Double, lng: Double, isArabic: Boolean): String {
         return when {
             !contains(lat, lng) -> if (isArabic) "خارج نطاق الخدمة" else "Outside service area"

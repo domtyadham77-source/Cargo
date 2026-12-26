@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.PaymentMethod
+import com.example.data.PricingConfig
 import com.example.data.Ride
 import com.example.data.RideStatus
 import com.example.data.VehicleType
@@ -12,8 +13,10 @@ import com.example.geo.LatLng
 import com.example.geo.RoutingAndGeocoding
 import com.example.geo.ServiceArea
 import com.example.ui.CaptainEarningsCalculator
+import com.example.ui.RideDraft
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Date
@@ -188,5 +191,66 @@ class ExampleUnitTest {
         // Known Valhalla precision-6 encoded polyline test vector (2 points)
         val decoded = RoutingAndGeocoding.decodePolyline6("_mq~h@_`~cFc}@o}@")
         assertTrue("Polyline6 decoder must decode >= 2 points", decoded.size >= 2)
+    }
+
+    @Test
+    fun elMostakbalInternalFareBoundsApplyOnlyInsideMostakbalAndFollowAdminConfig() {
+        val mostakbalCenter = ServiceArea.SERVICE_AREA_LANDMARKS.first { it.id == "mostakbal_center" }
+        val mostakbalLrt = ServiceArea.SERVICE_AREA_LANDMARKS.first { it.id == "lrt_future" }
+        val shoroukCenter = ServiceArea.SERVICE_AREA_LANDMARKS.first { it.id == "shorouk_center" }
+        val madinatyCenter = ServiceArea.SERVICE_AREA_LANDMARKS.first { it.id == "madinaty_center" }
+        val obourCenter = ServiceArea.SERVICE_AREA_LANDMARKS.first { it.id == "obour_center" }
+
+        assertTrue(ServiceArea.isTripInsideMostakbalCity(mostakbalCenter, mostakbalLrt))
+        assertFalse(ServiceArea.isTripInsideMostakbalCity(mostakbalCenter, shoroukCenter))
+        assertFalse(ServiceArea.isTripInsideMostakbalCity(mostakbalCenter, madinatyCenter))
+        assertFalse(ServiceArea.isTripInsideMostakbalCity(obourCenter, mostakbalCenter))
+        assertFalse(ServiceArea.isTripInsideMostakbalCity(shoroukCenter, madinatyCenter))
+
+        val defaultConfig = PricingConfig()
+        assertEquals(25.0, defaultConfig.minFareFor(VehicleType.CAR, insideMostakbal = true), 0.01)
+        assertEquals(50.0, defaultConfig.maxFareFor(VehicleType.CAR, insideMostakbal = true), 0.01)
+        assertEquals(25.0, defaultConfig.minFareFor(VehicleType.CAR, insideMostakbal = false), 0.01)
+        assertEquals(60.0, defaultConfig.maxFareFor(VehicleType.CAR, insideMostakbal = false), 0.01)
+        assertEquals(15.0, defaultConfig.minFareFor(VehicleType.MOTORCYCLE, insideMostakbal = true), 0.01)
+        assertEquals(40.0, defaultConfig.maxFareFor(VehicleType.MOTORCYCLE, insideMostakbal = true), 0.01)
+
+        // Long simulated distance clamps at 50 inside Mostakbal, 60 outside Mostakbal
+        assertEquals(
+            50.0,
+            GeoHash.calculateSuggestedFare(15.0, 30, defaultConfig, VehicleType.CAR, insideMostakbal = true),
+            0.01
+        )
+        assertEquals(
+            60.0,
+            GeoHash.calculateSuggestedFare(15.0, 30, defaultConfig, VehicleType.CAR, insideMostakbal = false),
+            0.01
+        )
+        assertEquals(
+            25.0,
+            GeoHash.calculateSuggestedFare(0.5, 2, defaultConfig, VehicleType.CAR, insideMostakbal = true),
+            0.01
+        )
+
+        // Admin overrides only El-Mostakbal bounds without changing general bounds
+        val adminConfig = PricingConfig(mostakbalMinFare = 30.0, mostakbalMaxFare = 55.0)
+        assertEquals(30.0, adminConfig.minFareFor(VehicleType.CAR, insideMostakbal = true), 0.01)
+        assertEquals(55.0, adminConfig.maxFareFor(VehicleType.CAR, insideMostakbal = true), 0.01)
+        assertEquals(25.0, adminConfig.minFareFor(VehicleType.CAR, insideMostakbal = false), 0.01)
+        assertEquals(60.0, adminConfig.maxFareFor(VehicleType.CAR, insideMostakbal = false), 0.01)
+    }
+
+    @Test
+    fun initialRideDraftStartsWithoutDestinationUntilUserSelectsOne() {
+        val emptyDraft = RideDraft()
+        assertFalse(emptyDraft.hasDropoff)
+        assertEquals(null, emptyDraft.dropoff)
+        assertEquals(0.0, emptyDraft.distanceKm, 0.001)
+        assertEquals(0.0, emptyDraft.suggestedFare, 0.001)
+
+        val picked = emptyDraft.copy(dropoff = ServiceArea.SERVICE_AREA_LANDMARKS[1])
+        assertTrue(picked.hasDropoff)
+        assertTrue(picked.distanceKm > 0.0)
+        assertTrue(picked.suggestedFare >= picked.minFare)
     }
 }

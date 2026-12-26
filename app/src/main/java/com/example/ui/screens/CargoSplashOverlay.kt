@@ -3,12 +3,9 @@ package com.example.ui.screens
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
+import android.graphics.Typeface
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -30,11 +27,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
@@ -48,23 +43,30 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.example.R
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.AppThemeId
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
 internal object SplashMath {
-    const val DURATION_SECONDS = 6.0f
+    const val DURATION_SECONDS = 4.5f
     const val REDUCE_MOTION_HOLD_MS = 900L
 
     fun cl(v: Float): Float = v.coerceIn(0f, 1f)
     fun mix(a: Float, b: Float, k: Float): Float = a + (b - a) * k
-    fun easeOutQuart(k: Float): Float = 1f - (1f - k).pow(4)
-    fun easeInOutQuart(k: Float): Float =
-        if (k < 0.5f) 8f * k.pow(4) else 1f - (-2f * k + 2f).pow(4) / 2f
+    fun easeOutQuart(k: Float): Float = 1f - (1f - cl(k)).pow(4)
+    fun easeInOutCubic(k: Float): Float {
+        val clamped = cl(k)
+        return if (clamped < 0.5f) {
+            4f * clamped.pow(3)
+        } else {
+            1f - (-2f * clamped + 2f).pow(3) / 2f
+        }
+    }
 
     /**
      * Fits the final centered logo strictly within both safe width and safe height
@@ -79,120 +81,56 @@ internal object SplashMath {
         safeRight: Float,
         safeBottom: Float
     ): Float {
-        val safeUsableW = (screenW - 2f * max(safeLeft, safeRight) - 24f).coerceAtLeast(96f)
-        val safeUsableH = (screenH - 2f * max(safeTop, safeBottom) - 24f).coerceAtLeast(72f)
+        val safeUsableW = (screenW - 2f * max(safeLeft, safeRight) - 24f).coerceAtLeast(80f)
+        val safeUsableH = (screenH - 2f * max(safeTop, safeBottom) - 24f).coerceAtLeast(64f)
         val safeRatio = logoRatio.coerceAtLeast(0.25f)
-        return minOf(safeUsableW * 0.46f, (safeUsableH * 0.56f) / safeRatio, 220f)
-            .coerceAtLeast(48f)
+        return minOf(
+            safeUsableW * 0.50f,
+            safeUsableH * 0.40f,
+            (safeUsableH * 0.72f) / safeRatio,
+            230f
+        ).coerceAtLeast(48f)
     }
 }
 
-private val SplashBg = Color(0xFF08090C)
+private val SplashBg = Color(0xFF050608)
 private val SplashOrange = Color(0xFFFF6428)
-private val SplashOrangeBright = Color(0xFFFFB089)
-private val SplashSkyGlow = Color(70, 78, 105, 89)
-private val SplashRoadTop = Color(0xFF14151B)
-private val SplashRoadBottom = Color(0xFF050506)
+private val SplashTickLit = Color(0xFFFF8A55)
+private val SplashTickIdle = Color(0xFF232732)
+private val SplashRingPit = Color(0xFF07080A)
+private val SplashLedDim = Color(0xFF41261D)
+private val SplashShockwaveOrange = Color(0xFFFF783C)
+private val SplashFlareTint = Color(255, 235, 220)
 
-private class SplashFlagBuffers(
+private class SplashAssets(
     val logo: Bitmap,
-    val cloth: Bitmap,
-    val bare: Bitmap
+    val labelSemiBoldPaint: Paint,
+    val labelBoldPaint: Paint
 ) {
     fun release() {
-        if (!cloth.isRecycled) cloth.recycle()
-        if (!bare.isRecycled) bare.recycle()
         if (!logo.isRecycled) logo.recycle()
     }
 }
 
-private fun createSplashFlagBuffers(context: Context): SplashFlagBuffers? {
+private fun createSplashAssets(context: Context): SplashAssets? {
     val logo = BitmapFactory.decodeResource(context.resources, R.drawable.splash_cargo_logo)
         ?: return null
-    val cloth = Bitmap.createBitmap(840, 540, Bitmap.Config.ARGB_8888)
-    val bare = Bitmap.createBitmap(840, 540, Bitmap.Config.ARGB_8888)
-
-    val q = AndroidCanvas(cloth)
-    q.scale(2f, 2f)
-
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(
-            0f, 0f, 420f, 270f,
-            0xFF20222B.toInt(),
-            0xFF0C0D11.toInt(),
-            Shader.TileMode.CLAMP
-        )
+    val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    val semiBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = mediumTypeface
+        textSize = 11f
     }
-    q.drawRect(0f, 0f, 420f, 270f, bgPaint)
-
-    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF6428.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 5f
+    val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        textSize = 27f
     }
-    q.drawRect(6f, 6f, 414f, 264f, borderPaint)
-
-    val bareCanvas = AndroidCanvas(bare)
-    bareCanvas.drawBitmap(cloth, 0f, 0f, null)
-
-    val s = min(330f / logo.width.coerceAtLeast(1), 220f / logo.height.coerceAtLeast(1))
-    val w = logo.width * s
-    val h = logo.height * s
-    val dst = RectF(210f - w / 2f, 135f - h / 2f, 210f + w / 2f, 135f + h / 2f)
-    val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    q.drawBitmap(logo, null, dst, logoPaint)
-
-    return SplashFlagBuffers(logo = logo, cloth = cloth, bare = bare)
-}
-
-private class CarVectorAssets {
-    val body = Path().apply {
-        moveTo(-150f, -22f)
-        cubicTo(-153f, -40f, -150f, -53f, -138f, -58f)
-        lineTo(-112f, -64f)
-        cubicTo(-82f, -84f, -52f, -96f, -12f, -96f)
-        cubicTo(20f, -96f, 40f, -86f, 72f, -64f)
-        cubicTo(108f, -60f, 138f, -53f, 150f, -40f)
-        cubicTo(156f, -32f, 155f, -22f, 148f, -17f)
-        lineTo(128f, -15f)
-        cubicTo(126f, -58f, 66f, -58f, 64f, -15f)
-        lineTo(-58f, -15f)
-        cubicTo(-60f, -58f, -120f, -58f, -122f, -15f)
-        lineTo(-142f, -16f)
-        close()
-    }
-    val glass = Path().apply {
-        moveTo(-88f, -66f)
-        cubicTo(-64f, -83f, -42f, -90f, -12f, -90f)
-        cubicTo(14f, -90f, 32f, -82f, 56f, -64f)
-        close()
-    }
-    val bPillar = Path().apply {
-        moveTo(-8f, -91f)
-        lineTo(-16f, -65f)
-    }
-    val trimLines = Path().apply {
-        moveTo(-134f, -46f)
-        cubicTo(-60f, -52f, 50f, -50f, 140f, -38f)
-        moveTo(50f, -63f)
-        cubicTo(58f, -50f, 58f, -30f, 50f, -18f)
-        moveTo(-30f, -64f)
-        cubicTo(-34f, -45f, -34f, -30f, -30f, -18f)
-    }
-    val headlight = Path().apply {
-        moveTo(126f, -49f)
-        lineTo(148f, -40f)
-        lineTo(146f, -36f)
-        lineTo(128f, -43f)
-        close()
-    }
-    val taillight = Path().apply {
-        moveTo(-148f, -48f)
-        lineTo(-126f, -52f)
-        lineTo(-128f, -47f)
-        lineTo(-149f, -43f)
-        close()
-    }
+    return SplashAssets(
+        logo = logo,
+        labelSemiBoldPaint = semiBoldPaint,
+        labelBoldPaint = boldPaint
+    )
 }
 
 internal fun isReduceMotionEnabled(context: Context): Boolean {
@@ -203,14 +141,15 @@ internal fun isReduceMotionEnabled(context: Context): Boolean {
 }
 
 /**
- * Native Compose Canvas splash matching premium-loader_ea08043c.html:
- * - Dark #08090C background with zero white flash
- * - ~6s animated fastback car + lit horizon + rippling silk flag + centered Cargo logo reveal
- * - Supports Reduce Motion, landscape/tablet/small-phone fitting, and safe-area cutouts
- * - Stops the frame loop once complete and releases bitmaps on close
+ * Native Compose Canvas splash dispatcher supporting Standard, Ramadan, Eid al-Fitr, and Eid al-Adha.
+ * - Uses the active launch theme's dark background with zero white flash
+ * - Plays once (4.5s standard/Eid, 5.0s Ramadan), then fades out into the app when ready
+ * - Supports Reduce Motion (centered logo only), portrait/landscape, and safe-area cutouts
+ * - Stops the animation loop on completion and recycles bitmaps on dispose
  */
 @Composable
 fun CargoSplashOverlay(
+    theme: AppThemeId = AppThemeId.STANDARD,
     onAnimationComplete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -220,22 +159,30 @@ fun CargoSplashOverlay(
     val strings = LocalAppStrings.current
     val onCompleteState by rememberUpdatedState(onAnimationComplete)
 
-    val reduceMotion = remember(context) { isReduceMotionEnabled(context) }
-    val flagBuffers = remember(context) { createSplashFlagBuffers(context) }
-    val carAssets = remember { CarVectorAssets() }
-    val bitmapPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val durationSeconds = theme.splashDurationSeconds
+    val bgColor = theme.splashBgColor
 
-    DisposableEffect(flagBuffers) {
-        onDispose {
-            flagBuffers?.release()
+    val reduceMotion = remember(context) { isReduceMotionEnabled(context) }
+    val assets = remember(context) { createSplashAssets(context) }
+    val bitmapPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val greetingPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
         }
     }
 
-    var elapsedSeconds by remember(reduceMotion) {
-        mutableFloatStateOf(if (reduceMotion) SplashMath.DURATION_SECONDS else 0f)
+    DisposableEffect(assets) {
+        onDispose {
+            assets?.release()
+        }
     }
 
-    LaunchedEffect(reduceMotion) {
+    var elapsedSeconds by remember(reduceMotion, theme) {
+        mutableFloatStateOf(if (reduceMotion) durationSeconds else 0f)
+    }
+
+    LaunchedEffect(reduceMotion, theme) {
         if (reduceMotion) {
             delay(SplashMath.REDUCE_MOTION_HOLD_MS)
             onCompleteState()
@@ -245,8 +192,8 @@ fun CargoSplashOverlay(
         while (true) {
             val frameNanos = withFrameNanos { it }
             val t = ((frameNanos - startNanos) / 1_000_000_000f).coerceAtLeast(0f)
-            if (t >= SplashMath.DURATION_SECONDS) {
-                elapsedSeconds = SplashMath.DURATION_SECONDS
+            if (t >= durationSeconds) {
+                elapsedSeconds = durationSeconds
                 onCompleteState()
                 break
             } else {
@@ -264,7 +211,7 @@ fun CargoSplashOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SplashBg)
+            .background(bgColor)
             .semantics { contentDescription = strings.appName }
             .testTag("cargo_animated_splash")
     ) {
@@ -275,29 +222,80 @@ fun CargoSplashOverlay(
 
             scale(scaleX = d, scaleY = d, pivot = Offset.Zero) {
                 if (reduceMotion) {
-                    drawReduceMotionLogo(
-                        w = widthDp,
-                        h = heightDp,
-                        safeLeft = safeLeftDp,
-                        safeTop = safeTopDp,
-                        safeRight = safeRightDp,
-                        safeBottom = safeBottomDp,
-                        buffers = flagBuffers,
-                        paint = bitmapPaint
-                    )
+                    if (theme == AppThemeId.STANDARD) {
+                        drawReduceMotionLogo(
+                            w = widthDp,
+                            h = heightDp,
+                            safeLeft = safeLeftDp,
+                            safeTop = safeTopDp,
+                            safeRight = safeRightDp,
+                            safeBottom = safeBottomDp,
+                            assets = assets,
+                            bitmapPaint = bitmapPaint
+                        )
+                    } else {
+                        drawSeasonalReduceMotion(
+                            theme = theme,
+                            w = widthDp,
+                            h = heightDp,
+                            safeLeft = safeLeftDp,
+                            safeTop = safeTopDp,
+                            safeRight = safeRightDp,
+                            safeBottom = safeBottomDp,
+                            logo = assets?.logo,
+                            bitmapPaint = bitmapPaint
+                        )
+                    }
                 } else {
-                    drawAnimatedSplashFrame(
-                        t = elapsedSeconds,
-                        w = widthDp,
-                        h = heightDp,
-                        safeLeft = safeLeftDp,
-                        safeTop = safeTopDp,
-                        safeRight = safeRightDp,
-                        safeBottom = safeBottomDp,
-                        buffers = flagBuffers,
-                        carAssets = carAssets,
-                        paint = bitmapPaint
-                    )
+                    when (theme) {
+                        AppThemeId.STANDARD -> drawEngineStartFrame(
+                            t = elapsedSeconds,
+                            w = widthDp,
+                            h = heightDp,
+                            safeLeft = safeLeftDp,
+                            safeTop = safeTopDp,
+                            safeRight = safeRightDp,
+                            safeBottom = safeBottomDp,
+                            assets = assets,
+                            bitmapPaint = bitmapPaint
+                        )
+                        AppThemeId.RAMADAN -> drawRamadanFrame(
+                            t = elapsedSeconds,
+                            w = widthDp,
+                            h = heightDp,
+                            safeLeft = safeLeftDp,
+                            safeTop = safeTopDp,
+                            safeRight = safeRightDp,
+                            safeBottom = safeBottomDp,
+                            logo = assets?.logo,
+                            bitmapPaint = bitmapPaint,
+                            greetingPaint = greetingPaint
+                        )
+                        AppThemeId.EID_FITR -> drawEidFitrFrame(
+                            t = elapsedSeconds,
+                            w = widthDp,
+                            h = heightDp,
+                            safeLeft = safeLeftDp,
+                            safeTop = safeTopDp,
+                            safeRight = safeRightDp,
+                            safeBottom = safeBottomDp,
+                            logo = assets?.logo,
+                            bitmapPaint = bitmapPaint,
+                            greetingPaint = greetingPaint
+                        )
+                        AppThemeId.EID_ADHA -> drawEidAdhaFrame(
+                            t = elapsedSeconds,
+                            w = widthDp,
+                            h = heightDp,
+                            safeLeft = safeLeftDp,
+                            safeTop = safeTopDp,
+                            safeRight = safeRightDp,
+                            safeBottom = safeBottomDp,
+                            logo = assets?.logo,
+                            bitmapPaint = bitmapPaint,
+                            greetingPaint = greetingPaint
+                        )
+                    }
                 }
             }
         }
@@ -311,32 +309,41 @@ private fun DrawScope.drawReduceMotionLogo(
     safeTop: Float,
     safeRight: Float,
     safeBottom: Float,
-    buffers: SplashFlagBuffers?,
-    paint: Paint
+    assets: SplashAssets?,
+    bitmapPaint: Paint
 ) {
     drawRect(color = SplashBg, topLeft = Offset.Zero, size = Size(w, h))
+    val safeMinX = safeLeft + 12f
+    val safeMaxX = (w - safeRight - 12f).coerceAtLeast(safeMinX + 48f)
+    val safeMinY = safeTop + 12f
+    val safeMaxY = (h - safeBottom - 12f).coerceAtLeast(safeMinY + 48f)
+    val cx = (safeMinX + safeMaxX) / 2f
+    val cy = (safeMinY + safeMaxY) / 2f
+    val k = minOf((safeMaxX - safeMinX) / 360f, (safeMaxY - safeMinY) / 560f, 1.4f).coerceAtLeast(0.45f)
+
     drawRadialGlow(
-        cx = w / 2f,
-        cy = h / 2f,
-        rad = min(w, h) * 0.45f,
-        color = SplashOrange.copy(alpha = 0.14f)
+        cx = cx,
+        cy = cy,
+        rad = 230f * k,
+        color = SplashOrange.copy(alpha = 0.18f)
     )
-    val logo = buffers?.logo ?: return
+    val logo = assets?.logo ?: return
     val ratio = logo.height.toFloat() / logo.width.coerceAtLeast(1)
     val logoW = SplashMath.fitFinalLogoWidth(w, h, ratio, safeLeft, safeTop, safeRight, safeBottom)
     val logoH = logoW * ratio
     drawIntoCanvas { canvas ->
         val dst = RectF(
-            w / 2f - logoW / 2f,
-            h / 2f - logoH / 2f,
-            w / 2f + logoW / 2f,
-            h / 2f + logoH / 2f
+            cx - logoW / 2f,
+            cy - logoH / 2f,
+            cx + logoW / 2f,
+            cy + logoH / 2f
         )
-        canvas.nativeCanvas.drawBitmap(logo, null, dst, paint)
+        bitmapPaint.alpha = 255
+        canvas.nativeCanvas.drawBitmap(logo, null, dst, bitmapPaint)
     }
 }
 
-private fun DrawScope.drawAnimatedSplashFrame(
+private fun DrawScope.drawEngineStartFrame(
     t: Float,
     w: Float,
     h: Float,
@@ -344,206 +351,245 @@ private fun DrawScope.drawAnimatedSplashFrame(
     safeTop: Float,
     safeRight: Float,
     safeBottom: Float,
-    buffers: SplashFlagBuffers?,
-    carAssets: CarVectorAssets,
-    paint: Paint
+    assets: SplashAssets?,
+    bitmapPaint: Paint
 ) {
-    val k = minOf(w / 470f, h / 640f, 1.7f).coerceAtLeast(0.42f)
-    val gy = h * 0.62f
-
-    // Dark background + upper sky glow
     drawRect(color = SplashBg, topLeft = Offset.Zero, size = Size(w, h))
-    drawRadialGlow(
-        cx = w * 0.6f,
-        cy = gy - 70f * k,
-        rad = max(w, h) * 0.6f,
-        color = SplashSkyGlow,
-        scaleY = 0.7f
-    )
 
-    // Road ground gradient
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to SplashRoadTop,
-            1f to SplashRoadBottom,
-            startY = gy,
-            endY = h
-        ),
-        topLeft = Offset(0f, gy),
-        size = Size(w, (h - gy).coerceAtLeast(0f))
-    )
+    val safeMinX = safeLeft + 12f
+    val safeMaxX = (w - safeRight - 12f).coerceAtLeast(safeMinX + 48f)
+    val safeMinY = safeTop + 12f
+    val safeMaxY = (h - safeBottom - 12f).coerceAtLeast(safeMinY + 48f)
+    val safeW = safeMaxX - safeMinX
+    val safeH = safeMaxY - safeMinY
+    val cx = (safeMinX + safeMaxX) / 2f
+    val cy = (safeMinY + safeMaxY) / 2f
 
-    // Glowing lit horizon line
-    val rd = SplashMath.easeInOutQuart(SplashMath.cl(t / 1.3f)) * w
-    if (rd > 0.5f) {
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.Transparent,
-                0.5f to SplashOrange.copy(alpha = 0.34f),
-                1f to Color.Transparent,
-                startY = gy - 10f,
-                endY = gy + 11.5f
-            ),
-            topLeft = Offset(0f, gy - 10f),
-            size = Size(rd, 21.5f)
-        )
-        drawRect(
-            brush = Brush.linearGradient(
-                0f to SplashOrange.copy(alpha = 0f),
-                0.5f to SplashOrange,
-                1f to SplashOrangeBright,
-                start = Offset(0f, gy),
-                end = Offset(w, gy)
-            ),
-            topLeft = Offset(0f, gy),
-            size = Size(rd, 1.5f)
-        )
-    }
+    // Responsive scale matching start-engine-loader.html (capped cleanly inside compact/landscape safe areas)
+    val k = minOf(safeW / 340f, safeH / 480f, 1.4f)
+        .coerceAtMost(minOf(safeW, safeH) / 280f)
+        .coerceAtLeast(0.45f)
 
-    if (t < 1.4f) {
-        drawRadialGlow(
-            cx = rd,
-            cy = gy,
-            rad = 26f,
-            color = Color(255, 190, 150, 242)
-        )
-    }
+    val press = sin(SplashMath.cl((t - 0.9f) / 0.4f) * PI).toFloat()
+    val load = SplashMath.easeInOutCubic(SplashMath.cl((t - 1.15f) / 1.5f))
+    val rev = SplashMath.cl((t - 2.65f) / 0.5f)
+    val gone = SplashMath.cl((t - 3.1f) / 0.3f)
+    val quake = sin(rev * PI).toFloat() * 4f
 
-    // Road dashes
-    var dashX = 0f
-    while (dashX < rd) {
-        drawRect(
-            color = Color.White.copy(alpha = 0.18f),
-            topLeft = Offset(dashX, gy + 38f * k),
-            size = Size(34f, 2f)
-        )
-        dashX += 70f
-    }
-
-    // Car kinematics
-    val p = SplashMath.cl((t - 0.7f) / 2.3f)
-    val cx = SplashMath.mix(-190f * k, w / 2f + 62f * k, SplashMath.easeOutQuart(p))
-    val speed = (1f - p) * (1f - p)
-    val dipT = SplashMath.cl((t - 2.6f) / 0.8f)
-    val dipRad = (sin(dipT * PI * 2.0) * (1.0 - dipT) * 0.025).toFloat()
-    val spinRad = cx / k / 29f
-
-    // Orange aerodynamic speed streaks
-    if (p > 0f && speed > 0.02f) {
-        for (i in 0 until 5) {
-            val sy = gy - (20f + i * 17f) * k
-            val len = (120f + ((i * 37) % 90)) * k * speed * 2f
-            val endX = cx - 140f * k
-            val startX = endX - len
-            drawRect(
-                brush = Brush.linearGradient(
-                    0f to Color(255, 120, 60, 0),
-                    1f to Color(255, 140, 80, (speed * 255).toInt().coerceIn(0, 255)),
-                    start = Offset(startX, sy),
-                    end = Offset(endX, sy)
-                ),
-                topLeft = Offset(startX, sy),
-                size = Size(len, 1.5f)
-            )
-        }
-    }
-
-    // Ground shadow & headlight wash
+    // Ambient warm radial glow behind the dial
     drawRadialGlow(
         cx = cx,
-        cy = gy + 2f,
-        rad = 170f * k,
-        color = Color(0, 0, 0, 242),
-        scaleY = 0.09f
-    )
-    drawRadialGlow(
-        cx = cx + 250f * k,
-        cy = gy,
-        rad = 150f * k,
-        color = Color(230, 235, 255, (0.22f * SplashMath.cl(p * 3f) * 255).toInt().coerceIn(0, 255)),
-        scaleY = 0.12f
+        cy = cy,
+        rad = 260f * k,
+        color = SplashOrange.copy(alpha = (0.05f + load * 0.16f * (1f - gone)).coerceIn(0f, 1f))
     )
 
-    // Inverted road reflection of car
-    translate(left = cx, top = gy) {
-        scale(scaleX = k, scaleY = -k * 0.55f, pivot = Offset.Zero) {
-            drawFastbackCar(carAssets = carAssets, wheelSpinRad = spinRad, alpha = 0.16f)
-        }
-    }
+    // Phase 1: Metallic Engine Start Button & Gauge Ring
+    if (gone < 1f) {
+        val dialAlpha = (SplashMath.cl(t / 0.5f) * (1f - gone)).coerceIn(0f, 1f)
+        if (dialAlpha > 0.002f) {
+            val z = k * SplashMath.mix(0.92f, 1f, SplashMath.easeOutQuart(SplashMath.cl(t / 0.7f))) *
+                (1f + gone * 0.35f)
+            val shakeX = sin(t * 95f) * quake
+            val shakeY = cos(t * 80f) * quake * 0.6f
 
-    val g = SplashMath.easeInOutQuart(SplashMath.cl((t - 3.6f) / 1.3f))
+            translate(left = cx + shakeX, top = cy + shakeY) {
+                scale(scaleX = z, scaleY = z, pivot = Offset.Zero) {
+                    // 60 dial tick marks light up progressively
+                    for (i in 0 until 60) {
+                        val lit = (i / 60f) < load
+                        val tickColor = (if (lit) SplashTickLit else SplashTickIdle).copy(alpha = dialAlpha)
+                        val tickH = if (i % 5 == 0) 11f else 6f
+                        rotate(degrees = (i / 60f) * 360f, pivot = Offset.Zero) {
+                            drawRect(
+                                color = tickColor,
+                                topLeft = Offset(-1f, -128f),
+                                size = Size(2f, tickH)
+                            )
+                        }
+                    }
 
-    // Flagpole behind car, fading as flag expands
-    val poleAlpha = 1f - SplashMath.cl(g * 3f)
-    if (poleAlpha > 0.01f) {
-        drawLine(
-            brush = Brush.linearGradient(
-                0f to Color.White.copy(alpha = poleAlpha),
-                1f to Color(0xFF666666).copy(alpha = poleAlpha),
-                start = Offset(cx - 124f * k, 0f),
-                end = Offset(cx - 118f * k, 0f)
-            ),
-            start = Offset(cx - 116f * k, gy - 55f * k),
-            end = Offset(cx - 122f * k, gy - 188f * k),
-            strokeWidth = 3f * k
-        )
-    }
+                    // Brushed metallic outer bezel disc(108)
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            0f to Color(0xFFEEF0F4).copy(alpha = dialAlpha),
+                            0.25f to Color(0xFF3A3E48).copy(alpha = dialAlpha),
+                            0.5f to Color(0xFF9DA2AE).copy(alpha = dialAlpha),
+                            0.75f to Color(0xFF1B1D23).copy(alpha = dialAlpha),
+                            1f to Color(0xFF7B808C).copy(alpha = dialAlpha),
+                            start = Offset(-80f, -90f),
+                            end = Offset(80f, 90f)
+                        ),
+                        radius = 108f,
+                        center = Offset.Zero
+                    )
 
-    // Upright fastback car with braking suspension pitch
-    translate(left = cx, top = gy) {
-        scale(scaleX = k, scaleY = k, pivot = Offset.Zero) {
-            rotate(degrees = (dipRad * 180.0 / PI).toFloat(), pivot = Offset.Zero) {
-                drawFastbackCar(carAssets = carAssets, wheelSpinRad = spinRad, alpha = 1f)
+                    // Inner recessed pit disc(100)
+                    drawCircle(
+                        color = SplashRingPit.copy(alpha = dialAlpha),
+                        radius = 100f,
+                        center = Offset.Zero
+                    )
+
+                    // Glowing progress arc r = 94
+                    if (load > 0.001f) {
+                        val sweep = load * 360f
+                        val arcTopLeft = Offset(-94f, -94f)
+                        val arcSize = Size(188f, 188f)
+                        drawArc(
+                            color = SplashOrange.copy(alpha = 0.14f * dialAlpha),
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = Stroke(width = 20f, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = SplashOrange.copy(alpha = 0.30f * dialAlpha),
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = Stroke(width = 10f, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = SplashOrange.copy(alpha = dialAlpha),
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = Stroke(width = 4f, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // Depressing inner metallic button s = 1 - press * 0.06
+                    val s = 1f - press * 0.06f
+                    scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+                        drawCircle(
+                            brush = Brush.linearGradient(
+                                0f to Color(0xFF4A4F5B).copy(alpha = dialAlpha),
+                                0.5f to Color(0xFF14161B).copy(alpha = dialAlpha),
+                                1f to Color(0xFF08090C).copy(alpha = dialAlpha),
+                                start = Offset(-60f, -70f),
+                                end = Offset(60f, 70f)
+                            ),
+                            radius = 86f,
+                            center = Offset.Zero
+                        )
+
+                        // Concentric machined spin grooves
+                        for (r in 18 until 84 step 4) {
+                            val grooveColor = if (r % 8 != 0) {
+                                Color.White.copy(alpha = 0.035f * dialAlpha)
+                            } else {
+                                Color.Black.copy(alpha = 0.25f * dialAlpha)
+                            }
+                            drawCircle(
+                                color = grooveColor,
+                                radius = r.toFloat(),
+                                center = Offset.Zero,
+                                style = Stroke(width = 1f)
+                            )
+                        }
+
+                        // Specular rim arc (1.1*PI .. 1.75*PI => 198 deg, sweep 117 deg)
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.35f * dialAlpha),
+                            startAngle = 198f,
+                            sweepAngle = 117f,
+                            useCenter = false,
+                            topLeft = Offset(-85f, -85f),
+                            size = Size(170f, 170f),
+                            style = Stroke(width = 1.5f)
+                        )
+
+                        // Always-LTR metallic button typography ("E N G I N E / START / S T O P")
+                        val labelColorInt = (if (load > 0f) 0x00FFFFFF else 0x00B8BCC6) or
+                            (((dialAlpha * 255f).toInt().coerceIn(0, 255)) shl 24)
+                        drawIntoCanvas { canvas ->
+                            val nc = canvas.nativeCanvas
+                            assets?.labelSemiBoldPaint?.let { p ->
+                                p.color = labelColorInt
+                                nc.drawText("E N G I N E", 0f, -20f, p)
+                                nc.drawText("S T O P", 0f, 34f, p)
+                            }
+                            assets?.labelBoldPaint?.let { p ->
+                                p.color = labelColorInt
+                                nc.drawText("START", 0f, 11f, p)
+                            }
+                        }
+
+                        // Top LED indicator bar (-15, -48, 30, 4)
+                        val ledLit = t > 0.9f
+                        if (ledLit) {
+                            drawRadialGlow(
+                                cx = 0f,
+                                cy = -46f,
+                                rad = 18f,
+                                color = SplashOrange.copy(alpha = 0.45f * dialAlpha)
+                            )
+                        }
+                        drawRect(
+                            color = (if (ledLit) SplashOrange else SplashLedDim).copy(alpha = dialAlpha),
+                            topLeft = Offset(-15f, -48f),
+                            size = Size(30f, 4f)
+                        )
+
+                        // Fingertip tap ripple
+                        val tap = SplashMath.cl((t - 0.9f) / 0.7f)
+                        if (tap > 0f && tap < 1f) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.4f * (1f - tap) * dialAlpha),
+                                radius = 20f + tap * 70f,
+                                center = Offset.Zero,
+                                style = Stroke(width = 2f)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
-    // Silk rippling flag sliced into 90 vertical strips with directional shading
-    if (buffers != null) {
-        val bigScale = maxOf(w / 420f, h / 270f) * 1.15f
-        val flagBitmap = if (g > 0f) buffers.bare else buffers.cloth
-        val fx = SplashMath.mix(cx - 280f * k, w / 2f - 210f * bigScale, g)
-        val fy = SplashMath.mix(gy - 188f * k, h / 2f - 135f * bigScale, g)
-        val fw = SplashMath.mix(158f * k, 420f * bigScale, g)
-        val fh = SplashMath.mix(102f * k, 270f * bigScale, g)
-        val amp = SplashMath.mix(9f * k, 0f, g) + sin(g * PI.toFloat()) * 38f
-        drawSilkFlag(
-            bitmap = flagBitmap,
-            fx = fx,
-            fy = fy,
-            fw = fw,
-            fh = fh,
-            amp = amp,
-            t = t,
-            paint = paint
-        )
-    }
+    // Phase 2: Ignition Burst & Centered Cargo Logo Reveal
+    val b = SplashMath.cl((t - 3.1f) / 1.1f)
+    if (b > 0f) {
+        val e = SplashMath.easeOutQuart(b)
+        val fl = sin(SplashMath.cl((t - 3.1f) / 0.6f) * PI).toFloat()
 
-    // Final blackout + centered warm orange radial aura
-    val e = SplashMath.cl((t - 4.6f) / 0.9f)
-    val e2 = SplashMath.easeOutQuart(SplashMath.cl((t - 4.8f) / 1.1f))
-    if (e > 0f) {
-        drawRect(
-            color = Color.Black.copy(alpha = SplashMath.easeInOutQuart(e)),
-            topLeft = Offset.Zero,
-            size = Size(w, h)
-        )
-        if (e2 > 0f) {
-            drawRadialGlow(
-                cx = w / 2f,
-                cy = h / 2f,
-                rad = min(w, h) * 0.45f,
-                color = SplashOrange.copy(alpha = 0.14f * e2)
+        if (b < 1f) {
+            val ringRadius = 100f * k + e * hypot(w, h) * 0.6f
+            drawCircle(
+                color = SplashShockwaveOrange.copy(alpha = 1f - b),
+                radius = ringRadius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1f + 10f * (1f - b))
             )
         }
-    }
 
-    // Detached centered Cargo logo gliding smoothly from flag center to exact screen center
-    if (g > 0f && buffers != null) {
-        val logo = buffers.logo
+        if (fl > 0.002f) {
+            drawRadialGlow(
+                cx = cx,
+                cy = cy,
+                rad = w * 0.8f,
+                color = SplashFlareTint.copy(alpha = fl.coerceIn(0f, 1f)),
+                scaleY = 0.035f
+            )
+        }
+
+        drawRadialGlow(
+            cx = cx,
+            cy = cy,
+            rad = 230f * k,
+            color = SplashOrange.copy(alpha = (0.18f * e).coerceIn(0f, 1f))
+        )
+
+        val logo = assets?.logo ?: return
         val ratio = logo.height.toFloat() / logo.width.coerceAtLeast(1)
-        val w0 = minOf(330f, 220f / ratio) * 158f * k / 420f
-        val finalW = SplashMath.fitFinalLogoWidth(
+        val logoW = SplashMath.fitFinalLogoWidth(
             screenW = w,
             screenH = h,
             logoRatio = ratio,
@@ -551,205 +597,21 @@ private fun DrawScope.drawAnimatedSplashFrame(
             safeTop = safeTop,
             safeRight = safeRight,
             safeBottom = safeBottom
-        )
-        val logoW = SplashMath.mix(w0, finalW, g)
+        ) * SplashMath.mix(0.82f, 1f, e)
         val logoH = logoW * ratio
-        val lx = SplashMath.mix(cx - 201f * k, w / 2f, g)
-        val ly = SplashMath.mix(gy - 137f * k, h / 2f, g)
-        drawIntoCanvas { canvas ->
-            val dst = RectF(lx - logoW / 2f, ly - logoH / 2f, lx + logoW / 2f, ly + logoH / 2f)
-            canvas.nativeCanvas.drawBitmap(logo, null, dst, paint)
-        }
-    }
-}
-
-private fun DrawScope.drawSilkFlag(
-    bitmap: Bitmap,
-    fx: Float,
-    fy: Float,
-    fw: Float,
-    fh: Float,
-    amp: Float,
-    t: Float,
-    paint: Paint
-) {
-    val n = 90
-    val sw = 420f / n
-    val srcRect = Rect()
-    val dstRect = RectF()
-    val sliceW = fw / n
-
-    for (i in 0 until n) {
-        val u = i.toFloat() / n
-        val ph = u * 8f + t * 7f
-        val d = sin(ph) * amp * (1f - u * 0.9f)
-        val dx = fx + fw * u
-
-        srcRect.set((i * sw * 2f).toInt(), 0, ((i + 1) * sw * 2f).toInt().coerceAtLeast((i * sw * 2f).toInt() + 1), 540)
-        dstRect.set(dx, fy + d, dx + sliceW + 1f, fy + d + fh)
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawBitmap(bitmap, srcRect, dstRect, paint)
-        }
-
-        val li = cos(ph) * min(1f, amp / 8f) * (1f - u * 0.6f)
-        val shadeColor = if (li > 0f) {
-            Color.White.copy(alpha = (li * 0.16f).coerceIn(0f, 1f))
-        } else {
-            Color.Black.copy(alpha = (-li * 0.45f).coerceIn(0f, 1f))
-        }
-        drawRect(
-            color = shadeColor,
-            topLeft = Offset(dx, fy + d),
-            size = Size(sliceW, fh)
-        )
-    }
-}
-
-private fun DrawScope.drawFastbackCar(
-    carAssets: CarVectorAssets,
-    wheelSpinRad: Float,
-    alpha: Float
-) {
-    drawPath(
-        path = carAssets.body,
-        brush = Brush.verticalGradient(
-            0f to Color(0xFF6B7080).copy(alpha = alpha),
-            0.2f to Color(0xFF23252E).copy(alpha = alpha),
-            0.45f to Color(0xFF0E0F14).copy(alpha = alpha),
-            0.56f to Color(0xFF3A3E4B).copy(alpha = alpha),
-            0.64f to Color(0xFF15161C).copy(alpha = alpha),
-            1f to Color(0xFF050507).copy(alpha = alpha),
-            startY = -96f,
-            endY = -14f
-        )
-    )
-
-    clipPath(carAssets.body) {
-        drawRect(
-            brush = Brush.linearGradient(
-                0f to SplashOrange.copy(alpha = 0.5f * alpha),
-                0.3f to SplashOrange.copy(alpha = 0f),
-                1f to Color.White.copy(alpha = 0.12f * alpha),
-                start = Offset(-150f, 0f),
-                end = Offset(150f, 0f)
-            ),
-            topLeft = Offset(-160f, -100f),
-            size = Size(320f, 90f)
-        )
-    }
-
-    drawPath(
-        path = carAssets.body,
-        brush = Brush.linearGradient(
-            0f to SplashOrange.copy(alpha = alpha),
-            0.45f to Color.White.copy(alpha = alpha),
-            1f to Color(0xFF666666).copy(alpha = alpha),
-            start = Offset(-150f, 0f),
-            end = Offset(150f, 0f)
-        ),
-        style = Stroke(width = 1.4f)
-    )
-
-    drawPath(
-        path = carAssets.glass,
-        brush = Brush.linearGradient(
-            0f to Color(0xFF0B0D12).copy(alpha = alpha),
-            0.5f to Color(0xFF49566B).copy(alpha = alpha),
-            0.55f to Color(0xFF1B212C).copy(alpha = alpha),
-            1f to Color(0xFF07080B).copy(alpha = alpha),
-            start = Offset(-60f, -92f),
-            end = Offset(30f, -62f)
-        )
-    )
-
-    drawPath(
-        path = carAssets.bPillar,
-        color = Color(0xFF08090B).copy(alpha = alpha),
-        style = Stroke(width = 4f)
-    )
-
-    drawPath(
-        path = carAssets.trimLines,
-        color = Color.White.copy(alpha = 0.22f * alpha),
-        style = Stroke(width = 1f)
-    )
-
-    // Headlight + soft halo
-    drawRadialGlow(
-        cx = 138f,
-        cy = -42f,
-        rad = 18f,
-        color = Color.White.copy(alpha = 0.45f * alpha)
-    )
-    drawPath(
-        path = carAssets.headlight,
-        color = Color.White.copy(alpha = alpha)
-    )
-
-    // Taillight + soft red halo
-    drawRadialGlow(
-        cx = -138f,
-        cy = -48f,
-        rad = 18f,
-        color = Color(0xFFFF2A10).copy(alpha = 0.55f * alpha)
-    )
-    drawPath(
-        path = carAssets.taillight,
-        color = Color(0xFFFF3818).copy(alpha = alpha)
-    )
-
-    drawCarWheel(cx = -90f, spinRad = wheelSpinRad, alpha = alpha)
-    drawCarWheel(cx = 96f, spinRad = wheelSpinRad, alpha = alpha)
-}
-
-private fun DrawScope.drawCarWheel(cx: Float, spinRad: Float, alpha: Float) {
-    translate(left = cx, top = -27f) {
-        drawCircle(color = Color(0xFF050506).copy(alpha = alpha), radius = 29f, center = Offset.Zero)
-        drawCircle(
-            brush = Brush.linearGradient(
-                0f to Color(0xFFF4F4F6).copy(alpha = alpha),
-                0.5f to Color(0xFF565A63).copy(alpha = alpha),
-                1f to Color(0xFFB9BCC4).copy(alpha = alpha),
-                start = Offset(-20f, -20f),
-                end = Offset(20f, 20f)
-            ),
-            radius = 22f,
-            center = Offset.Zero
-        )
-        drawCircle(color = Color(0xFF0C0D10).copy(alpha = alpha), radius = 19f, center = Offset.Zero)
-
-        // Brake caliper arc: -0.9 rad to +0.5 rad (sweep = 1.4 rad)
-        drawArc(
-            color = SplashOrange.copy(alpha = alpha),
-            startAngle = (-0.9 * 180.0 / PI).toFloat(),
-            sweepAngle = (1.4 * 180.0 / PI).toFloat(),
-            useCenter = false,
-            topLeft = Offset(-14f, -14f),
-            size = Size(28f, 28f),
-            style = Stroke(width = 4f, cap = StrokeCap.Butt)
-        )
-
-        val spokeBrush = Brush.linearGradient(
-            0f to Color.White.copy(alpha = alpha),
-            1f to Color(0xFF777C86).copy(alpha = alpha),
-            start = Offset(-19f, -19f),
-            end = Offset(19f, 19f)
-        )
-        rotate(degrees = (spinRad * 180.0 / PI).toFloat(), pivot = Offset.Zero) {
-            for (i in 0 until 10) {
-                rotate(degrees = ((i + 1) * 36f), pivot = Offset.Zero) {
-                    drawLine(
-                        brush = spokeBrush,
-                        start = Offset(2f, 0f),
-                        end = Offset(19f, if (i % 2 != 0) 2f else -2f),
-                        strokeWidth = 2.2f
-                    )
-                }
+        val logoAlpha = (SplashMath.cl(b * 2.2f) * 255f).toInt().coerceIn(0, 255)
+        if (logoAlpha > 0) {
+            drawIntoCanvas { canvas ->
+                val dst = RectF(
+                    cx - logoW / 2f,
+                    cy - logoH / 2f,
+                    cx + logoW / 2f,
+                    cy + logoH / 2f
+                )
+                bitmapPaint.alpha = logoAlpha
+                canvas.nativeCanvas.drawBitmap(logo, null, dst, bitmapPaint)
             }
         }
-
-        drawCircle(color = Color(0xFFD8DADE).copy(alpha = alpha), radius = 5f, center = Offset.Zero)
-        drawCircle(color = SplashOrange.copy(alpha = alpha), radius = 2f, center = Offset.Zero)
     }
 }
 

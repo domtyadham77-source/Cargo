@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="splash_void_bg">#FF08090C</color>
+    <color name="splash_void_bg">#FF050608</color>
     <color name="coal_bg">#FF17181B</color>
     <color name="ember_orange">#FFFF5A1F</color>
     <color name="bone">#FFECE8E1</color>

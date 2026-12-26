@@ -7,6 +7,10 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.animation.LinearInterpolator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -33,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -189,6 +194,8 @@ private class MapControllerState {
     var currentDriverAnimated: LatLng? = null
     var currentDriverBearingAnimated: Double = 0.0
     var driverAnimator: ValueAnimator? = null
+    var onTouchInteractionChanged: ((Boolean) -> Unit)? = null
+    val touchHandler = Handler(Looper.getMainLooper())
 }
 
 @Composable
@@ -210,12 +217,14 @@ fun LiveOsmMap(
     fitTrigger: Int = 0,
     recenterTrigger: Int = 0,
     attributionBottomPadding: Dp = 6.dp,
+    onMapInteractionChanged: (Boolean) -> Unit = {},
     onMapTap: (LatLng) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnMapTap by rememberUpdatedState(onMapTap)
+    val currentOnMapInteractionChanged by rememberUpdatedState(onMapInteractionChanged)
     val currentPickTarget by rememberUpdatedState(pickTarget)
     val currentCanQuickTapMap by rememberUpdatedState(canQuickTapMap)
     val currentUseDarkTiles by rememberUpdatedState(useDarkTiles)
@@ -256,9 +265,73 @@ fun LiveOsmMap(
     }
 
     val controller = remember { MapControllerState() }
+    SideEffect {
+        controller.onTouchInteractionChanged = currentOnMapInteractionChanged
+    }
 
     val mapView = remember(context) {
-        MapView(context).apply {
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        object : MapView(context) {
+            private var pointerDown = false
+            private var isInteracting = false
+            private var downX = 0f
+            private var downY = 0f
+
+            private val holdRunnable = Runnable {
+                if (pointerDown && !isInteracting) {
+                    isInteracting = true
+                    controller.onTouchInteractionChanged?.invoke(true)
+                }
+            }
+            private val releaseRunnable = Runnable {
+                if (!pointerDown && isInteracting) {
+                    isInteracting = false
+                    controller.onTouchInteractionChanged?.invoke(false)
+                }
+            }
+
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        pointerDown = true
+                        downX = ev.x
+                        downY = ev.y
+                        controller.touchHandler.removeCallbacks(releaseRunnable)
+                        controller.touchHandler.removeCallbacks(holdRunnable)
+                        controller.touchHandler.postDelayed(holdRunnable, 75L)
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        pointerDown = true
+                        controller.touchHandler.removeCallbacks(releaseRunnable)
+                        controller.touchHandler.removeCallbacks(holdRunnable)
+                        if (!isInteracting) {
+                            isInteracting = true
+                            controller.onTouchInteractionChanged?.invoke(true)
+                        }
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (pointerDown && !isInteracting) {
+                            val dx = abs(ev.x - downX)
+                            val dy = abs(ev.y - downY)
+                            if (dx > touchSlop || dy > touchSlop) {
+                                controller.touchHandler.removeCallbacks(holdRunnable)
+                                isInteracting = true
+                                controller.onTouchInteractionChanged?.invoke(true)
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        pointerDown = false
+                        controller.touchHandler.removeCallbacks(holdRunnable)
+                        if (isInteracting) {
+                            controller.touchHandler.removeCallbacks(releaseRunnable)
+                            controller.touchHandler.postDelayed(releaseRunnable, 95L)
+                        }
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             onCreate(null)
             setBackgroundColor(android.graphics.Color.parseColor("#0E1014"))
         }
@@ -458,6 +531,8 @@ fun LiveOsmMap(
         mapView.onResume()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            controller.touchHandler.removeCallbacksAndMessages(null)
+            controller.onTouchInteractionChanged = null
             controller.driverAnimator?.cancel()
             controller.userAnimator?.cancel()
             if (!controller.isDestroyed) {

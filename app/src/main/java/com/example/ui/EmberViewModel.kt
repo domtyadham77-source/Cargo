@@ -12,6 +12,7 @@ import com.example.data.CaptainDocsSummary
 import com.example.data.ChatMessage
 import com.example.data.EmberRepository
 import com.example.data.GpsPublishPolicy
+import com.example.data.GpsSignalStatus
 import com.example.data.LastRideSnapshot
 import com.example.data.LocationTracker
 import com.example.data.NetworkMonitor
@@ -37,6 +38,8 @@ import com.example.geo.LatLng
 import com.example.geo.RoutingAndGeocoding
 import com.example.geo.ServiceArea
 import com.example.ui.components.MapPickTarget
+import com.example.ui.theme.AppThemeId
+import com.example.ui.theme.ThemeCache
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.auth
@@ -73,10 +76,10 @@ enum class AppTab { MAP, TRIPS, ACCOUNT, ADMIN }
 
 data class RideDraft(
     val pickup: CityPlace = GeoHash.CITY_LANDMARKS[0],
-    val dropoff: CityPlace = GeoHash.CITY_LANDMARKS[1],
+    val dropoff: CityPlace? = null,
     val vehicleType: VehicleType = VehicleType.CAR,
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
-    val riderOfferFare: Double = 55.0,
+    val riderOfferFare: Double = 0.0,
     val autoAccept: Boolean = false,
     val note: String = "",
     val pricing: PricingConfig = PricingConfig(),
@@ -85,26 +88,47 @@ data class RideDraft(
     val routeMotoEtaMinutes: Int? = null,
     val isStreetRoute: Boolean = false
 ) {
+    val hasDropoff: Boolean
+        get() = dropoff != null
     val distanceKm: Double
-        get() = routeDistanceKm ?: GeoHash.estimateRoadKm(
-            GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
-        )
+        get() {
+            val dest = dropoff ?: return 0.0
+            return routeDistanceKm ?: GeoHash.estimateRoadKm(
+                GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dest.lat, dest.lng))
+            )
+        }
     val etaMinutes: Int
-        get() = routeEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.CAR)
+        get() {
+            if (dropoff == null) return 0
+            return routeEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.CAR)
+        }
     val motoEtaMinutes: Int
-        get() = routeMotoEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.MOTORCYCLE)
+        get() {
+            if (dropoff == null) return 0
+            return routeMotoEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.MOTORCYCLE)
+        }
     val activeVehicleEtaMinutes: Int
         get() = if (vehicleType == VehicleType.MOTORCYCLE) motoEtaMinutes else etaMinutes
+    val isInsideMostakbal: Boolean
+        get() = dropoff != null && ServiceArea.isTripInsideMostakbalCity(pickup, dropoff)
     val carSuggestedFare: Double
-        get() = GeoHash.calculateSuggestedFare(distanceKm, etaMinutes, pricing, VehicleType.CAR)
+        get() = if (dropoff == null) {
+            0.0
+        } else {
+            GeoHash.calculateSuggestedFare(distanceKm, etaMinutes, pricing, VehicleType.CAR, isInsideMostakbal)
+        }
     val motoSuggestedFare: Double
-        get() = GeoHash.calculateSuggestedFare(distanceKm, motoEtaMinutes, pricing, VehicleType.MOTORCYCLE)
+        get() = if (dropoff == null) {
+            0.0
+        } else {
+            GeoHash.calculateSuggestedFare(distanceKm, motoEtaMinutes, pricing, VehicleType.MOTORCYCLE, isInsideMostakbal)
+        }
     val suggestedFare: Double
         get() = if (vehicleType == VehicleType.MOTORCYCLE) motoSuggestedFare else carSuggestedFare
     val minFare: Double
-        get() = pricing.minFareFor(vehicleType)
+        get() = pricing.minFareFor(vehicleType, isInsideMostakbal)
     val maxFare: Double
-        get() = pricing.maxFareFor(vehicleType)
+        get() = pricing.maxFareFor(vehicleType, isInsideMostakbal)
 }
 
 data class CaptainEarningsStats(
@@ -215,7 +239,8 @@ class EmberViewModel(
     private val locationTracker: LocationTracker,
     private val rolePreferences: RolePreferences,
     val captainDocsStore: CaptainDocsStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val themeCache: ThemeCache
 ) : ViewModel() {
 
     val isAdmin: Boolean = isAdminEmail(userEmail)
@@ -234,6 +259,9 @@ class EmberViewModel(
 
     private val _currentLocation = MutableStateFlow(GeoHash.DEFAULT_CITY_CENTER)
     val currentLocation: StateFlow<LatLng> = _currentLocation.asStateFlow()
+
+    private val _gpsSignalStatus = MutableStateFlow<GpsSignalStatus>(GpsSignalStatus.Idle)
+    val gpsSignalStatus: StateFlow<GpsSignalStatus> = _gpsSignalStatus.asStateFlow()
 
     private var lastLanguageCode: String =
         if (java.util.Locale.getDefault().language == "ar") "ar" else "en"
@@ -313,6 +341,15 @@ class EmberViewModel(
     val appReleaseConfig: StateFlow<AppReleaseConfig> = repository.observeAppReleaseConfig()
         .catch { emit(AppReleaseConfig()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppReleaseConfig())
+
+    val activeRemoteTheme: StateFlow<AppThemeId> = repository.observeThemeConfig()
+        .onEach { theme -> themeCache.saveCachedTheme(theme) }
+        .catch { emit(themeCache.readCachedTheme()) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            themeCache.readCachedTheme()
+        )
 
     val adminUsers: StateFlow<List<UserProfile>> =
         if (isAdmin) {
@@ -418,6 +455,7 @@ class EmberViewModel(
     private var hasReceivedFirstRealGps = false
     private var hasAutoSetPickupFromGps = false
     private var hasWarnedOutsideGps = false
+    private var hasNotifiedWeakGpsThisEpisode = false
     private var lastApproachOrigin: LatLng? = null
     private var lastApproachTargetKey: String = ""
     private var lastGpsPublishMs = 0L
@@ -848,7 +886,11 @@ class EmberViewModel(
             pricingConfig.collect { cfg ->
                 val current = _draft.value
                 val updated = current.copy(pricing = cfg)
-                _draft.value = updated.copy(riderOfferFare = updated.suggestedFare)
+                _draft.value = if (updated.dropoff != null) {
+                    updated.copy(riderOfferFare = updated.suggestedFare)
+                } else {
+                    updated.copy(riderOfferFare = 0.0)
+                }
                 if (_driverOnline.value && _role.value == UserRole.DRIVER) {
                     val loadedProfile = (profileState.value as? UiState.Success)?.data
                     if (loadedProfile != null && checkCaptainEligibility(loadedProfile) != null) {
@@ -875,7 +917,7 @@ class EmberViewModel(
                             false,
                             driverRide.vehicleTypeEnum
                         )
-                    currentRole == UserRole.RIDER ->
+                    currentRole == UserRole.RIDER && d.dropoff != null ->
                         Triple(
                             LatLng(d.pickup.lat, d.pickup.lng) to LatLng(d.dropoff.lat, d.dropoff.lng),
                             true,
@@ -885,6 +927,9 @@ class EmberViewModel(
                 }
             }.collect { spec ->
                 if (spec == null) {
+                    mainRouteJob?.cancel()
+                    lastMainRouteKey = ""
+                    lastMetricsRouteKey = ""
                     _mainRoutePoints.value = emptyList()
                     _alternativeRoutePoints.value = emptyList()
                     return@collect
@@ -994,14 +1039,11 @@ class EmberViewModel(
         }
     }
 
-    private fun createInitialDraft(): RideDraft {
-        val p = GeoHash.CITY_LANDMARKS[0]
-        val d = GeoHash.CITY_LANDMARKS[1]
-        val dist = GeoHash.estimateRoadKm(GeoHash.haversineKm(LatLng(p.lat, p.lng), LatLng(d.lat, d.lng)))
-        val eta = GeoHash.estimateMinutes(dist, VehicleType.CAR)
-        val suggested = GeoHash.calculateSuggestedFare(dist, eta)
-        return RideDraft(pickup = p, dropoff = d, riderOfferFare = suggested)
-    }
+    private fun createInitialDraft(): RideDraft = RideDraft(
+        pickup = GeoHash.CITY_LANDMARKS[0],
+        dropoff = null,
+        riderOfferFare = 0.0
+    )
 
     private fun unwrapFirestoreError(error: Throwable): FirebaseFirestoreException? =
         generateSequence(error) { it.cause }
@@ -1110,9 +1152,30 @@ class EmberViewModel(
     private fun startLocationUpdates() {
         if (gpsJob?.isActive == true) return
         gpsJob = viewModelScope.launch {
-            locationTracker.observeLocation()
+            locationTracker.observeLocationWithStatus()
                 .catch { /* Keep last known or default city center gracefully */ }
-                .collect { loc ->
+                .collect { telemetry ->
+                    _gpsSignalStatus.value = telemetry.status
+                    when (telemetry.status) {
+                        is GpsSignalStatus.WeakSignal -> {
+                            if (!hasNotifiedWeakGpsThisEpisode) {
+                                hasNotifiedWeakGpsThisEpisode = true
+                                _events.tryEmit(
+                                    if (lastLanguageCode == "ar") {
+                                        "إشارة الـ GPS أو الشبكة ضعيفة — مش قادرين نحدد مكانك بدقة، جرب التحرك لمكان مفتوح أو اختار من الخريطة."
+                                    } else {
+                                        "Weak GPS or network signal — unable to determine your exact location. Move to an open area or pick on the map."
+                                    }
+                                )
+                            }
+                        }
+                        GpsSignalStatus.Locked -> {
+                            hasNotifiedWeakGpsThisEpisode = false
+                        }
+                        else -> Unit
+                    }
+
+                    val loc = telemetry.location ?: return@collect
                     val prev = _currentLocation.value
                     val insideZone = ServiceArea.contains(loc)
                     _currentLocation.value = loc
@@ -1159,7 +1222,7 @@ class EmberViewModel(
                     if (shouldPublish && networkMonitor.isCurrentlyConnected()) {
                         lastGpsPublishMs = now
                         lastGpsPublishLoc = loc
-                        val bearing = if (GeoHash.haversineKm(prev, loc) >= 0.005) {
+                        val bearing = if (GeoHash.exactHaversineMeters(prev, loc) >= 5.0) {
                             GeoHash.bearingDegrees(prev, loc)
                         } else 0.0
                         val activeDriver = activeDriverRide.value
@@ -1183,8 +1246,39 @@ class EmberViewModel(
         }
     }
 
+    fun retryGpsFix() {
+        if (!_hasLocationPermission.value) return
+        gpsJob?.cancel()
+        gpsJob = null
+        hasNotifiedWeakGpsThisEpisode = false
+        startLocationUpdates()
+    }
+
     fun recenterGps() {
         if (_hasLocationPermission.value) {
+            if (!locationTracker.isLocationEnabled()) {
+                _gpsSignalStatus.value = GpsSignalStatus.LocationServicesOff
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") {
+                        "خدمة الموقع (GPS) مقفولة — فعّلها لتحديد مكانك."
+                    } else {
+                        "Location services (GPS) are off — enable GPS to locate you."
+                    }
+                )
+                return
+            }
+            val currentStatus = _gpsSignalStatus.value
+            if (currentStatus is GpsSignalStatus.WeakSignal || !hasReceivedFirstRealGps) {
+                retryGpsFix()
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") {
+                        "الشبكة ضعيفة والـ GPS لسه مش قادر يوصل لمكانك بدقة — جرب التحرك لمكان مفتوح أو اختار على الخريطة."
+                    } else {
+                        "Weak GPS/network signal — still trying to lock your location. Move to an open area or pick on the map."
+                    }
+                )
+                return
+            }
             startLocationUpdates()
             _cameraRecenterTrigger.value++
             val inside = ServiceArea.contains(_currentLocation.value)
@@ -1359,9 +1453,14 @@ class EmberViewModel(
             pickup = place,
             routeDistanceKm = null,
             routeEtaMinutes = null,
+            routeMotoEtaMinutes = null,
             isStreetRoute = false
         )
-        _draft.value = next.copy(riderOfferFare = next.suggestedFare)
+        _draft.value = if (next.dropoff != null) {
+            next.copy(riderOfferFare = next.suggestedFare)
+        } else {
+            next.copy(riderOfferFare = 0.0)
+        }
         return true
     }
 
@@ -1375,6 +1474,7 @@ class EmberViewModel(
             dropoff = place,
             routeDistanceKm = null,
             routeEtaMinutes = null,
+            routeMotoEtaMinutes = null,
             isStreetRoute = false
         )
         _draft.value = next.copy(riderOfferFare = next.suggestedFare)
@@ -1383,14 +1483,10 @@ class EmberViewModel(
 
     fun adjustDraftFare(delta: Double) {
         val current = _draft.value
+        if (current.dropoff == null) return
         val next = round((current.riderOfferFare + delta) * 2.0) / 2.0
         val clamped = next.coerceIn(current.minFare, current.maxFare)
         _draft.value = current.copy(riderOfferFare = clamped)
-    }
-
-    fun setDraftFare(amount: Double) {
-        val current = _draft.value
-        _draft.value = current.copy(riderOfferFare = amount.coerceIn(current.minFare, current.maxFare))
     }
 
     fun updateDraftNote(note: String) {
@@ -1404,7 +1500,11 @@ class EmberViewModel(
     fun selectDraftVehicleType(vehicleType: VehicleType) {
         val current = _draft.value
         val next = current.copy(vehicleType = vehicleType)
-        _draft.value = next.copy(riderOfferFare = next.suggestedFare)
+        _draft.value = if (next.dropoff != null) {
+            next.copy(riderOfferFare = next.suggestedFare)
+        } else {
+            next.copy(riderOfferFare = 0.0)
+        }
     }
 
     fun selectDraftPaymentMethod(paymentMethod: PaymentMethod) {
@@ -1471,21 +1571,32 @@ class EmberViewModel(
             return
         }
         val d = _draft.value
+        val dropoff = d.dropoff
+        if (dropoff == null) {
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "حدد الوجهة اللي عايز تروحلها الأول"
+                else "Choose your destination first"
+            )
+            return
+        }
         if (!ServiceArea.contains(d.pickup.lat, d.pickup.lng) ||
-            !ServiceArea.contains(d.dropoff.lat, d.dropoff.lng)
+            !ServiceArea.contains(dropoff.lat, dropoff.lng)
         ) {
             _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
             return
         }
-        if (d.pickup.id == d.dropoff.id || d.distanceKm < 0.1) {
-            _events.tryEmit("Choose a different pickup and drop-off spot.")
+        if (d.pickup.id == dropoff.id || d.distanceKm < 0.1) {
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "اختار نقطة وصول مختلفة عن نقطة الركوب."
+                else "Choose a different pickup and drop-off spot."
+            )
             return
         }
         launchOnlineMutation {
             val res = repository.createRideRequest(
                 profile = profile,
                 pickup = d.pickup,
-                dropoff = d.dropoff,
+                dropoff = dropoff,
                 riderOfferFare = d.riderOfferFare,
                 note = d.note,
                 routeDistanceKm = d.routeDistanceKm,
@@ -1500,7 +1611,7 @@ class EmberViewModel(
                 rolePreferences.saveLastRide(
                     LastRideSnapshot(
                         pickup = d.pickup,
-                        dropoff = d.dropoff,
+                        dropoff = dropoff,
                         vehicleType = d.vehicleType,
                         paymentMethod = d.paymentMethod
                     )
@@ -1519,8 +1630,14 @@ class EmberViewModel(
         val ride = activeRiderRide.value ?: return
         if (ride.statusEnum != RideStatus.OPEN) return
         val cfg = pricingConfig.value
-        val minF = cfg.minFareFor(ride.vehicleTypeEnum)
-        val maxF = cfg.maxFareFor(ride.vehicleTypeEnum)
+        val insideMostakbal = ServiceArea.isTripInsideMostakbalCity(
+            ride.pickupLat,
+            ride.pickupLng,
+            ride.dropoffLat,
+            ride.dropoffLng
+        )
+        val minF = cfg.minFareFor(ride.vehicleTypeEnum, insideMostakbal)
+        val maxF = cfg.maxFareFor(ride.vehicleTypeEnum, insideMostakbal)
         val nextFare = (round((ride.riderOfferFare + delta))).coerceIn(minF, maxF)
         if (delta > 0 && nextFare <= ride.riderOfferFare + 0.01) {
             _events.tryEmit(
@@ -1905,6 +2022,56 @@ class EmberViewModel(
         }
     }
 
+    fun completeOnboardingProfile(
+        displayName: String,
+        mobileNumber: String,
+        selectedRole: UserRole,
+        vehicleType: VehicleType,
+        makeModel: String,
+        color: String,
+        plate: String,
+        walletNumber: String,
+        vehiclePhotoData: String,
+        docsSummary: CaptainDocsSummary,
+        onError: (String) -> Unit
+    ) {
+        launchOnlineMutation {
+            val res = repository.completeOnboardingProfile(
+                displayName = displayName,
+                mobileNumber = mobileNumber,
+                selectedRole = selectedRole,
+                vehicleType = vehicleType,
+                makeModel = makeModel,
+                color = color,
+                plate = plate,
+                walletNumber = walletNumber,
+                vehiclePhotoData = vehiclePhotoData,
+                docsCount = docsSummary.count
+            )
+            res.onSuccess {
+                _role.value = selectedRole
+                _captainDocs.value = docsSummary
+                rolePreferences.saveRole(selectedRole)
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") {
+                        if (selectedRole == UserRole.DRIVER) "تم حفظ بيانات الكابتن ومستنداتك بنجاح ✓"
+                        else "تم إكمال بيانات حسابك بنجاح ✓"
+                    } else {
+                        if (selectedRole == UserRole.DRIVER) "Captain profile and documents saved ✓"
+                        else "Profile completed successfully ✓"
+                    }
+                )
+            }.onFailure {
+                val msg = friendlyFirestoreMessage(
+                    it,
+                    if (lastLanguageCode == "ar") "تعذّر حفظ البيانات، حاول مرة أخرى." else "Could not save your details. Please try again."
+                )
+                onError(msg)
+                _events.tryEmit(msg)
+            }
+        }
+    }
+
     fun onCaptainDocsChanged(updated: CaptainDocsSummary) {
         _captainDocs.value = updated
         if (!networkMonitor.isCurrentlyConnected()) {
@@ -1958,6 +2125,25 @@ class EmberViewModel(
         }
     }
 
+    fun saveAdminTheme(theme: AppThemeId) {
+        if (!isAdmin) return
+        launchOnlineMutation {
+            val res = repository.saveThemeConfig(theme)
+            res.onSuccess {
+                themeCache.saveCachedTheme(theme)
+                _events.tryEmit(
+                    if (lastLanguageCode == "ar") {
+                        "تم حفظ ثيم التطبيق (${theme.labelAr}) — سيُطبَّق من التشغيل القادم ✓"
+                    } else {
+                        "App theme saved (${theme.labelEn}) — applies on next launch ✓"
+                    }
+                )
+            }.onFailure {
+                _events.tryEmit(friendlyFirestoreMessage(it, "Could not save app theme."))
+            }
+        }
+    }
+
     private fun syncFcmToken() {
         viewModelScope.launch {
             val liveToken = runCatching { Firebase.messaging.token.await() }.getOrNull().orEmpty().trim()
@@ -2004,6 +2190,37 @@ class EmberViewModel(
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not remove user profile."))
             }
+        }
+    }
+
+    fun deleteOwnAccountAndData(onComplete: () -> Unit) {
+        launchOnlineMutation {
+            activeMutationJob?.cancel()
+            chatSendJob?.cancel()
+            gpsJob?.cancel()
+            _driverOnline.value = false
+            rolePreferences.saveBgDriverOnline(currentUserId, false)
+
+            val res = repository.deleteUserProfile(currentUserId)
+            if (res.isFailure) {
+                val err = res.exceptionOrNull() ?: IllegalStateException("Could not delete account.")
+                _events.tryEmit(
+                    friendlyFirestoreMessage(
+                        err,
+                        if (lastLanguageCode == "ar") "تعذّر حذف الحساب حالياً." else "Could not delete your account right now."
+                    )
+                )
+                return@launchOnlineMutation
+            }
+
+            captainDocsStore.clearAll()
+            // Best-effort Firebase Auth record removal; if recent login is required, Firestore data is already deleted.
+            runCatching { Firebase.auth.currentUser?.delete()?.await() }
+            _events.tryEmit(
+                if (lastLanguageCode == "ar") "تم حذف حسابك وبياناتك الشخصية بنجاح."
+                else "Your account and personal data have been deleted."
+            )
+            onComplete()
         }
     }
 

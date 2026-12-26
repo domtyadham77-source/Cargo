@@ -2,6 +2,8 @@ package com.example.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -11,15 +13,19 @@ import com.example.geo.CityPlace
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
 import org.json.JSONObject
+import com.google.android.gms.location.LocationAvailability
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 
 private val Context.emberDataStore by preferencesDataStore(name = "embergo_prefs")
 
@@ -286,44 +292,108 @@ class RolePreferences(private val context: Context) {
     }
 }
 
+sealed interface GpsSignalStatus {
+    data object Idle : GpsSignalStatus
+    data object Searching : GpsSignalStatus
+    data object Locked : GpsSignalStatus
+    data class WeakSignal(val accuracyMeters: Float? = null) : GpsSignalStatus
+    data object LocationServicesOff : GpsSignalStatus
+}
+
+data class GpsTelemetryEvent(
+    val location: LatLng? = null,
+    val status: GpsSignalStatus
+)
+
 /**
  * Foreground-only GPS telemetry stream via FusedLocationProviderClient with accuracy,
- * staleness, and stationary jitter filtering to keep map tracking smooth and battery-friendly.
+ * staleness, stationary jitter filtering, and weak-signal detection so the UI can warn
+ * users when GPS/network signal is unable to determine their location.
  */
 class LocationTracker(private val context: Context) {
     private val fusedClient = LocationServices.getFusedLocationProviderClient(context)
 
+    fun isLocationEnabled(): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    fun observeLocation(): Flow<LatLng> =
+        observeLocationWithStatus().mapNotNull { it.location }
+
     @SuppressLint("MissingPermission")
-    fun observeLocation(): Flow<LatLng> = callbackFlow {
+    fun observeLocationWithStatus(): Flow<GpsTelemetryEvent> = callbackFlow {
         var lastAcceptedLoc: LatLng? = null
         var lastAcceptedAccuracy = Float.MAX_VALUE
+        var lastValidFixMs = 0L
+        var availabilityOk = true
 
-        fun tryEmitFiltered(location: android.location.Location, maxAgeMs: Long) {
+        trySend(
+            GpsTelemetryEvent(
+                status = if (isLocationEnabled()) GpsSignalStatus.Searching else GpsSignalStatus.LocationServicesOff
+            )
+        )
+
+        fun tryEmitFiltered(location: android.location.Location, maxAgeMs: Long, fromLiveStream: Boolean) {
+            if (!isLocationEnabled()) {
+                trySend(GpsTelemetryEvent(status = GpsSignalStatus.LocationServicesOff))
+                return
+            }
             val ageMs = (android.os.SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
             if (ageMs < 0L || ageMs > maxAgeMs) return
             val accuracy = if (location.hasAccuracy()) location.accuracy else 25f
-            if (accuracy > MAX_ACCEPTABLE_ACCURACY_METERS) return
+            if (accuracy > MAX_ACCEPTABLE_ACCURACY_METERS) {
+                if (fromLiveStream) {
+                    trySend(GpsTelemetryEvent(status = GpsSignalStatus.WeakSignal(accuracyMeters = accuracy)))
+                }
+                return
+            }
 
             val next = LatLng(location.latitude, location.longitude)
             val prev = lastAcceptedLoc
+            lastValidFixMs = android.os.SystemClock.elapsedRealtime()
             if (prev != null) {
                 val movedMeters = GeoHash.exactHaversineMeters(prev, next)
                 val speed = if (location.hasSpeed()) location.speed else 1f
                 val improvedAccuracy = accuracy < lastAcceptedAccuracy * 0.7f
                 if (movedMeters < JITTER_FILTER_METERS && speed < 0.6f && !improvedAccuracy) {
+                    trySend(GpsTelemetryEvent(location = null, status = GpsSignalStatus.Locked))
                     return
                 }
             }
             lastAcceptedLoc = next
             lastAcceptedAccuracy = accuracy
-            trySend(next)
+            trySend(GpsTelemetryEvent(location = next, status = GpsSignalStatus.Locked))
+        }
+
+        val watchdogJob = launch {
+            delay(INITIAL_LOCK_TIMEOUT_MS)
+            while (true) {
+                if (!isLocationEnabled()) {
+                    trySend(GpsTelemetryEvent(status = GpsSignalStatus.LocationServicesOff))
+                } else {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val timedOutInitial = lastValidFixMs == 0L
+                    val staleLock = lastValidFixMs > 0L && (now - lastValidFixMs > STALE_LOCK_TIMEOUT_MS) && !availabilityOk
+                    if (timedOutInitial || staleLock) {
+                        trySend(GpsTelemetryEvent(status = GpsSignalStatus.WeakSignal()))
+                    }
+                }
+                delay(WATCHDOG_POLL_MS)
+            }
         }
 
         // Seed quickly from last known location only if fresh and reasonably accurate
         fusedClient.lastLocation
             .addOnSuccessListener { location ->
                 if (location != null) {
-                    tryEmitFiltered(location, maxAgeMs = 25_000L)
+                    tryEmitFiltered(location, maxAgeMs = 25_000L, fromLiveStream = false)
                 }
             }
 
@@ -335,17 +405,31 @@ class LocationTracker(private val context: Context) {
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                tryEmitFiltered(loc, maxAgeMs = 30_000L)
+                tryEmitFiltered(loc, maxAgeMs = 30_000L, fromLiveStream = true)
+            }
+
+            override fun onLocationAvailability(availability: LocationAvailability) {
+                availabilityOk = availability.isLocationAvailable
+                if (!isLocationEnabled()) {
+                    trySend(GpsTelemetryEvent(status = GpsSignalStatus.LocationServicesOff))
+                } else if (!availability.isLocationAvailable) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (lastValidFixMs == 0L || now - lastValidFixMs > 6_000L) {
+                        trySend(GpsTelemetryEvent(status = GpsSignalStatus.WeakSignal()))
+                    }
+                }
             }
         }
 
         try {
             fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
         } catch (e: SecurityException) {
+            watchdogJob.cancel()
             close(e)
         }
 
         awaitClose {
+            watchdogJob.cancel()
             fusedClient.removeLocationUpdates(callback)
         }
     }
@@ -355,5 +439,8 @@ class LocationTracker(private val context: Context) {
     private companion object {
         const val MAX_ACCEPTABLE_ACCURACY_METERS = 65f
         const val JITTER_FILTER_METERS = 4.0
+        const val INITIAL_LOCK_TIMEOUT_MS = 9_000L
+        const val STALE_LOCK_TIMEOUT_MS = 24_000L
+        const val WATCHDOG_POLL_MS = 8_000L
     }
 }

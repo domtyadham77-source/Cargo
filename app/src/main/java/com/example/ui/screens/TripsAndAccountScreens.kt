@@ -101,6 +101,7 @@ import com.example.ui.components.CaptainDocumentsSection
 import com.example.ui.components.EmberOutlinedButton
 import com.example.ui.components.EmberPrimaryButton
 import com.example.ui.components.PaymentMethodBadge
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.RatingInline
 import com.example.ui.components.RouteSummaryBlock
 import com.example.ui.components.StatusPill
@@ -380,7 +381,8 @@ fun AccountScreen(
     onChangePasswordWithOld: (oldPassword: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
     onResetPasswordWithCode: (code: String, contact: String, newPassword: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
     onSendPasswordResetEmail: (onResult: (Result<String>) -> Unit) -> Unit = { cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
-    releaseConfig: AppReleaseConfig = AppReleaseConfig()
+    releaseConfig: AppReleaseConfig = AppReleaseConfig(),
+    onDeleteOwnAccount: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -405,6 +407,8 @@ fun AccountScreen(
     var editingSavedPlace by remember { mutableStateOf<String?>(null) } // "HOME" or "WORK"
     var showCaptainUpgradeForm by remember(profile.captainAccountEnabled) { mutableStateOf(false) }
     var upgradeError by remember { mutableStateOf<String?>(null) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     val vehiclePhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1433,6 +1437,14 @@ fun AccountScreen(
         AppVersionStatusCard(releaseConfig = releaseConfig)
 
         EmberOutlinedButton(
+            text = if (isAr) "سياسة الخصوصية وأمان البيانات" else "Privacy Policy & Data Safety",
+            onClick = { showPrivacyDialog = true },
+            accentColor = MaterialTheme.colorScheme.onSurface,
+            testTag = "account_privacy_policy_button",
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        EmberOutlinedButton(
             text = strings.signOut,
             onClick = onSignOut,
             accentColor = SignalRed,
@@ -1440,8 +1452,78 @@ fun AccountScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
+        TextButton(
+            onClick = { showDeleteAccountDialog = true },
+            enabled = !isBusy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("delete_own_account_button")
+        ) {
+            Text(
+                text = if (isAr) "حذف الحساب نهائياً" else "Delete Account",
+                color = SignalRed.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+
         Spacer(Modifier.height(12.dp))
     }
+    }
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(
+            isAr = isAr,
+            onDismiss = { showPrivacyDialog = false }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccountDialog = false },
+            containerColor = CoalSurface,
+            title = {
+                Text(
+                    text = if (isAr) "حذف الحساب نهائياً؟" else "Delete account permanently?",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAr) {
+                        "سيتم حذف ملفك الشخصي وبيانات تواجدك ومستندات التحقق المحفوظة على الجهاز نهائياً ولا يمكن التراجع عن هذا الإجراء."
+                    } else {
+                        "Your profile, online driver beacon, and locally saved verification documents will be permanently deleted. This action cannot be undone."
+                    },
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        onDeleteOwnAccount()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_own_account_button")
+                ) {
+                    Text(
+                        text = if (isAr) "نعم، احذف حسابي" else "Delete permanently",
+                        color = SignalRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccountDialog = false }) {
+                    Text(
+                        text = if (isAr) "إلغاء" else "Cancel",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        )
     }
 
     if (editingSavedPlace != null) {

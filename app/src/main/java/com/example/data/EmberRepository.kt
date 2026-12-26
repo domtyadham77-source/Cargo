@@ -5,6 +5,8 @@ import com.example.R
 import com.example.geo.CityPlace
 import com.example.geo.GeoHash
 import com.example.geo.LatLng
+import com.example.geo.ServiceArea
+import com.example.ui.theme.AppThemeId
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -286,6 +288,75 @@ class EmberRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun completeOnboardingProfile(
+        displayName: String,
+        mobileNumber: String,
+        selectedRole: UserRole,
+        vehicleType: VehicleType = VehicleType.CAR,
+        makeModel: String = "",
+        color: String = "",
+        plate: String = "",
+        walletNumber: String = "",
+        vehiclePhotoData: String = "",
+        docsCount: Int = 0
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        val cleanName = displayName.trim().take(80)
+        val cleanMobile = mobileNumber.trim().take(24)
+        val cleanEmail = auth.currentUser?.email.orEmpty().trim().take(120)
+        if (cleanName.length < 3 || cleanMobile.count { it.isDigit() } < 10) {
+            return Result.failure(IllegalArgumentException("Please enter your full name and a valid mobile number."))
+        }
+        val cleanMake = makeModel.trim().take(60)
+        val cleanColor = color.trim().take(30)
+        val cleanPlate = plate.trim().uppercase().take(20)
+        val cleanWallet = walletNumber.trim().take(40)
+        val cleanPhoto = vehiclePhotoData.trim().take(40_000)
+        val safeDocs = docsCount.coerceIn(0, 5)
+        if (selectedRole == UserRole.DRIVER) {
+            if (cleanMake.length < 3 || cleanColor.length < 2 || cleanPlate.length < 3 || safeDocs < 5) {
+                return Result.failure(IllegalArgumentException("Please complete all vehicle details and upload all 5 required documents."))
+            }
+        }
+        return try {
+            val docRef = db.collection("users").document(uid)
+            val existingStatus = runCatching { docRef.get().await().getString("verificationStatus").orEmpty() }.getOrDefault("")
+            val updates = buildMap<String, Any> {
+                put("displayName", cleanName)
+                put("mobileNumber", cleanMobile)
+                if (cleanEmail.isNotEmpty()) put("email", cleanEmail)
+                put("preferredRole", selectedRole.name)
+                if (selectedRole == UserRole.RIDER) {
+                    put("hasRiderAccount", true)
+                    if (existingStatus != "VERIFIED") {
+                        put("hasCaptainAccount", false)
+                    }
+                } else {
+                    put("hasCaptainAccount", true)
+                    put("vehicleType", vehicleType.name)
+                    put("vehicleMakeModel", cleanMake)
+                    put("vehicleColor", cleanColor)
+                    put("vehiclePlate", cleanPlate)
+                    if (cleanWallet.isNotEmpty()) put("walletNumber", cleanWallet)
+                    if (cleanPhoto.isNotEmpty()) put("vehiclePhotoData", cleanPhoto)
+                    put("docsUploadedCount", safeDocs.toLong())
+                    if (existingStatus != "VERIFIED") {
+                        put("verificationStatus", "PENDING_REVIEW")
+                    }
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateVehicleDetails(
         makeModel: String,
         color: String,
@@ -455,8 +526,11 @@ class EmberRepository(private val db: FirebaseFirestore) {
             val rawDist = routeDistanceKm ?: GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
             val distKm = rawDist.coerceIn(0.1, 200.0)
             val etaMins = (routeEtaMinutes ?: GeoHash.estimateMinutes(distKm)).toLong().coerceIn(1L, 300L)
-            val suggested = GeoHash.calculateSuggestedFare(distKm, etaMins.toInt(), pricing, vehicleType).coerceIn(1.0, 10000.0)
-            val safeOffer = riderOfferFare.coerceIn(1.0, 10000.0)
+            val insideMostakbal = ServiceArea.isTripInsideMostakbalCity(pickup, dropoff)
+            val suggested = GeoHash.calculateSuggestedFare(distKm, etaMins.toInt(), pricing, vehicleType, insideMostakbal).coerceIn(1.0, 10000.0)
+            val minAllowed = pricing.minFareFor(vehicleType, insideMostakbal).coerceIn(1.0, 10000.0)
+            val maxAllowed = pricing.maxFareFor(vehicleType, insideMostakbal).coerceIn(minAllowed, 10000.0)
+            val safeOffer = riderOfferFare.coerceIn(minAllowed, maxAllowed)
             val cleanNote = note.trim().take(200)
             val payload = buildMap<String, Any?> {
                 put("riderId", uid)
@@ -660,25 +734,6 @@ class EmberRepository(private val db: FirebaseFirestore) {
                     "driverLat" to location.lat.coerceIn(-90.0, 90.0),
                     "driverLng" to location.lng.coerceIn(-180.0, 180.0),
                     "driverBearing" to ((bearing % 360.0) + 360.0) % 360.0,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun submitRiderRating(rideId: String, stars: Int): Result<Unit> {
-        requireUserId()
-        val path = "rides/$rideId"
-        return try {
-            db.collection("rides").document(rideId).update(
-                mapOf(
-                    "riderRatingGiven" to stars.coerceIn(1, 5).toLong(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1310,6 +1365,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
         return try {
             val carMin = config.minFare.coerceIn(1.0, 500.0)
             val carMax = config.maxFare.coerceIn(carMin, 10000.0)
+            val mostakbalMin = config.mostakbalMinFare.coerceIn(1.0, 500.0)
+            val mostakbalMax = config.mostakbalMaxFare.coerceIn(mostakbalMin, 10000.0)
             val motoMin = config.motoMinFare.coerceIn(1.0, 500.0)
             val motoMax = config.motoMaxFare.coerceIn(motoMin, 10000.0)
             val payload = mapOf(
@@ -1318,6 +1375,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 "perMinRate" to config.perMinRate.coerceIn(0.0, 50.0),
                 "minFare" to carMin,
                 "maxFare" to carMax,
+                "mostakbalMinFare" to mostakbalMin,
+                "mostakbalMaxFare" to mostakbalMax,
                 "surgeMultiplier" to config.surgeMultiplier.coerceIn(0.5, 5.0),
                 "currencyLabel" to config.currencyLabel.trim().take(8).ifBlank { "EGP" },
                 "motoBaseFare" to config.motoBaseFare.coerceIn(0.0, 500.0),
@@ -1822,6 +1881,40 @@ class EmberRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    // --- Seasonal App Theme Control (Admin Write, Signed-In Read) ---
+
+    fun observeThemeConfig(): Flow<AppThemeId> = flow {
+        val uid = auth.currentUser?.uid.orEmpty()
+        val path = "config/theme"
+        emitAll(
+            db.collection("config").document("theme")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) {
+                        AppThemeId.STANDARD
+                    } else {
+                        AppThemeId.fromWire(snap.getString("activeTheme"))
+                    }
+                }
+                .guardFirestoreFlow(uid, OperationType.GET, path)
+        )
+    }
+
+    suspend fun saveThemeConfig(theme: AppThemeId): Result<Unit> {
+        val path = "config/theme"
+        return try {
+            val payload = mapOf(
+                "activeTheme" to theme.wireId,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("config").document("theme").set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
 }
-
-

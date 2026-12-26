@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,7 +58,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
 import com.example.data.CaptainDocsStore
 import com.example.data.PaymentMethod
-import com.example.data.UserRole
 import com.example.data.VehicleType
 import com.example.ui.theme.AzureBlueContainer
 import com.example.ui.theme.AzureBlueGlow
@@ -149,80 +146,6 @@ fun EmberOutlinedButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-fun RoleSwitcherPill(
-    currentRole: UserRole,
-    onSelectRole: (UserRole) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val strings = com.example.ui.i18n.LocalAppStrings.current
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = CoalCard.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, CoalBorder),
-        shadowElevation = 6.dp,
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RoleTab(
-                label = strings.rider,
-                selected = currentRole == UserRole.RIDER,
-                isDriver = false,
-                onClick = { onSelectRole(UserRole.RIDER) },
-                testTag = "role_switch_rider"
-            )
-            RoleTab(
-                label = strings.driver,
-                selected = currentRole == UserRole.DRIVER,
-                isDriver = true,
-                onClick = { onSelectRole(UserRole.DRIVER) },
-                testTag = "role_switch_driver"
-            )
-        }
-    }
-}
-
-@Composable
-private fun RoleTab(
-    label: String,
-    selected: Boolean,
-    isDriver: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val bg by animateColorAsState(if (selected) EmberOrange else Color.Transparent, label = "roleBg")
-    val fg by animateColorAsState(if (selected) CoalVoid else MaterialTheme.colorScheme.onSurfaceVariant, label = "roleFg")
-
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(bg)
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = if (isDriver) Icons.Rounded.DirectionsCar else Icons.Rounded.Person,
-                contentDescription = label,
-                tint = fg,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = fg
-            )
-        }
     }
 }
 

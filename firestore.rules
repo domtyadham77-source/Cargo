@@ -101,6 +101,9 @@ service cloud.firestore {
              data.perMinRate is number && data.perMinRate >= 0 && data.perMinRate <= 50 &&
              data.minFare is number && data.minFare >= 1 && data.minFare <= 500 &&
              (!('maxFare' in data) || (data.maxFare is number && data.maxFare >= 1 && data.maxFare <= 10000)) &&
+             (!('mostakbalMinFare' in data) || (data.mostakbalMinFare is number && data.mostakbalMinFare >= 1 && data.mostakbalMinFare <= 500)) &&
+             (!('mostakbalMaxFare' in data) || (data.mostakbalMaxFare is number && data.mostakbalMaxFare >= 1 && data.mostakbalMaxFare <= 10000)) &&
+             (!('mostakbalMinFare' in data) || !('mostakbalMaxFare' in data) || data.mostakbalMaxFare >= data.mostakbalMinFare) &&
              data.surgeMultiplier is number && data.surgeMultiplier >= 0.5 && data.surgeMultiplier <= 5 &&
              data.currencyLabel is string && data.currencyLabel.size() >= 1 && data.currencyLabel.size() <= 8 &&
              (!('motoBaseFare' in data) || (data.motoBaseFare is number && data.motoBaseFare >= 0 && data.motoBaseFare <= 500)) &&
@@ -121,6 +124,12 @@ service cloud.firestore {
              isValidOptionalString(data, 'releaseNotes', 400) &&
              (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
              isValidOptionalString(data, 'maintenanceMessage', 240) &&
+             isValidTimestampPast(data.updatedAt);
+    }
+
+    function isValidThemeConfig(data) {
+      return data.activeTheme is string &&
+             data.activeTheme in ['standard', 'ramadan', 'eid_fitr', 'eid_adha'] &&
              isValidTimestampPast(data.updatedAt);
     }
 
@@ -257,20 +266,24 @@ service cloud.firestore {
              isValidTimestampPast(data.createdAt);
     }
 
-    // --- 0. Global Pricing, Subscription & Release Config (Admin Write, Signed-In Read) ---
+    // --- 0. Global Pricing, Subscription, Release & Theme Config (Admin Write, Signed-In Read) ---
     match /config/{configId} {
-      allow get: if isSignedIn() && configId in ['pricing', 'release'];
+      allow get: if isSignedIn() && configId in ['pricing', 'release', 'theme'];
       allow list: if isAdmin();
 
       allow create, update: if isAdmin() && (
                                (configId == 'pricing' &&
                                 incoming().keys().hasAll(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'surgeMultiplier', 'currencyLabel', 'updatedAt']) &&
-                                incoming().keys().hasOnly(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'maxFare', 'surgeMultiplier', 'currencyLabel', 'motoBaseFare', 'motoPerKmRate', 'motoPerMinRate', 'motoMinFare', 'motoMaxFare', 'monthlySubscriptionFee', 'enforceSubscription', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['baseFare', 'perKmRate', 'perMinRate', 'minFare', 'maxFare', 'mostakbalMinFare', 'mostakbalMaxFare', 'surgeMultiplier', 'currencyLabel', 'motoBaseFare', 'motoPerKmRate', 'motoPerMinRate', 'motoMinFare', 'motoMaxFare', 'monthlySubscriptionFee', 'enforceSubscription', 'updatedAt']) &&
                                 isValidPricingConfig(incoming())) ||
                                (configId == 'release' &&
                                 incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'minSupportedVersionCode', 'updatedAt']) &&
                                 incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'minSupportedVersionCode', 'updateUrl', 'releaseNotes', 'maintenanceMode', 'maintenanceMessage', 'updatedAt']) &&
-                                isValidReleaseConfig(incoming()))
+                                isValidReleaseConfig(incoming())) ||
+                               (configId == 'theme' &&
+                                incoming().keys().hasAll(['activeTheme', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['activeTheme', 'updatedAt']) &&
+                                isValidThemeConfig(incoming()))
                              );
 
       allow delete: if false;
@@ -313,7 +326,7 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'updatedAt']))
                        );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && isValidId(userId) && request.auth.uid == userId);
     }
 
     // --- 2. Active Drivers (Geohash-Partitioned Presence Beacons) ---

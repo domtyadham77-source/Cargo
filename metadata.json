@@ -1,6 +1,6 @@
 {
   "name": "Cargo",
-  "description": "City passenger ride-hailing app with inDrive-style fare bidding, Rider and Driver mode switching, real-time GPS tracking, and in-app chat.",
+  "description": "City passenger ride-hailing app with flexible fare bidding, Rider and Driver mode switching, real-time GPS tracking, and in-app chat.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

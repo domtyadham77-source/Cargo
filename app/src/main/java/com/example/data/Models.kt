@@ -141,6 +141,31 @@ data class UserProfile(
         get() = hasCaptainAccount || roleEnum == UserRole.DRIVER || verificationStatus == "VERIFIED" || (!hasRiderAccount && (verificationStatus != "NONE" || docsUploadedCount > 0L))
     val canSwitchDualAccounts: Boolean
         get() = riderAccountEnabled && captainAccountEnabled && isVerifiedCaptain
+    val hasValidDisplayName: Boolean
+        get() {
+            val clean = displayName.trim()
+            return clean.length >= 3 && clean != "Cargo User" && clean != "Cargo Rider"
+        }
+    val hasValidMobile: Boolean
+        get() = mobileNumber.count { it.isDigit() } >= 10
+    val hasCompleteVehicleDetails: Boolean
+        get() {
+            val plateClean = vehiclePlate.trim().uppercase()
+            val makeClean = vehicleMakeModel.trim()
+            val colorClean = vehicleColor.trim()
+            val isAutoPlate = plateClean.isBlank() || (plateClean.startsWith("EMB-") && plateClean.length <= 7)
+            return makeClean.length >= 3 && colorClean.length >= 2 && plateClean.length >= 3 && !isAutoPlate
+        }
+    fun requiresProfileCompletion(isAdmin: Boolean): Boolean {
+        if (isAdmin) return false
+        if (!hasValidDisplayName || !hasValidMobile) return true
+        val needsCaptainDetails = (roleEnum == UserRole.DRIVER || (captainAccountEnabled && !riderAccountEnabled)) &&
+            verificationStatus != "VERIFIED"
+        if (needsCaptainDetails && (!hasCompleteVehicleDetails || docsUploadedCount < 5L)) {
+            return true
+        }
+        return false
+    }
     val vehicleSummary: String
         get() = listOf(vehicleColor, vehicleMakeModel)
             .filter { it.isNotBlank() }
@@ -279,6 +304,8 @@ data class PricingConfig(
     val perMinRate: Double = 1.0,
     val minFare: Double = 25.0,
     val maxFare: Double = 60.0,
+    val mostakbalMinFare: Double = 25.0,
+    val mostakbalMaxFare: Double = 50.0,
     val surgeMultiplier: Double = 1.0,
     val currencyLabel: String = "EGP",
     val motoBaseFare: Double = 8.0,
@@ -290,12 +317,21 @@ data class PricingConfig(
     val enforceSubscription: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun minFareFor(vehicleType: VehicleType): Double =
-        (if (vehicleType == VehicleType.MOTORCYCLE) motoMinFare else minFare).coerceAtLeast(1.0)
+    fun minFareFor(vehicleType: VehicleType, insideMostakbal: Boolean = false): Double {
+        if (vehicleType == VehicleType.MOTORCYCLE) {
+            return motoMinFare.coerceAtLeast(1.0)
+        }
+        return (if (insideMostakbal) mostakbalMinFare else minFare).coerceAtLeast(1.0)
+    }
 
-    fun maxFareFor(vehicleType: VehicleType): Double {
-        val rawMax = if (vehicleType == VehicleType.MOTORCYCLE) motoMaxFare else maxFare
-        return rawMax.coerceAtLeast(minFareFor(vehicleType))
+    fun maxFareFor(vehicleType: VehicleType, insideMostakbal: Boolean = false): Double {
+        val floor = minFareFor(vehicleType, insideMostakbal)
+        if (vehicleType == VehicleType.MOTORCYCLE) {
+            val rawMax = if (insideMostakbal) minOf(motoMaxFare, mostakbalMaxFare) else motoMaxFare
+            return rawMax.coerceAtLeast(floor)
+        }
+        val rawMax = if (insideMostakbal) mostakbalMaxFare else maxFare
+        return rawMax.coerceAtLeast(floor)
     }
 }
 
@@ -362,4 +398,3 @@ data class AppReleaseConfig(
     val maintenanceMessage: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
-

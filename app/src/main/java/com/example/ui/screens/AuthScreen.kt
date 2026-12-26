@@ -92,7 +92,15 @@ import com.example.data.VehicleType
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.auth
+import com.google.firebase.auth.userProfileChangeRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -106,6 +114,8 @@ import com.example.ui.components.VehiclePhotoThumb
 import com.example.ui.i18n.LanguageToggleButton
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -141,7 +151,7 @@ fun AuthScreen(
 
     var selectedRole by remember { mutableStateOf(UserRole.RIDER) }
     var activeTab by remember { mutableStateOf(AuthTab.LOGIN) }
-    var loginMethod by remember { mutableStateOf(LoginMethod.MOBILE) }
+    var loginMethod by remember { mutableStateOf(LoginMethod.EMAIL) }
 
     // Login fields
     var loginMobile by remember { mutableStateOf("") }
@@ -170,9 +180,11 @@ fun AuthScreen(
     var captainDocs by remember { mutableStateOf(CaptainDocsSummary()) }
 
     var isGoogleLoading by remember { mutableStateOf(false) }
+    var isEmailAuthLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var providerNotice by remember { mutableStateOf<String?>(null) }
     var showRecoveryDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     val vehiclePhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -207,8 +219,9 @@ fun AuthScreen(
     }
 
     LaunchedEffect(isOnline) {
-        if (!isOnline && isGoogleLoading) {
+        if (!isOnline && (isGoogleLoading || isEmailAuthLoading)) {
             isGoogleLoading = false
+            isEmailAuthLoading = false
             errorMessage = if (appLanguage.isRtl) {
                 "النت قطع! تم إيقاف التسجيل عشان ما يحصلش تحميل."
             } else {
@@ -298,7 +311,7 @@ fun AuthScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_cargo_icon_art_1797992455647),
+                        painter = painterResource(id = LocalAppTheme.current.inAppLogoRes),
                         contentDescription = strings.appName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -512,29 +525,70 @@ fun AuthScreen(
 
                             EmberPrimaryButton(
                                 text = if (captainForm) strings.signInAsCaptain else strings.signInAsRider,
+                                enabled = !isEmailAuthLoading && !isGoogleLoading,
+                                loading = isEmailAuthLoading,
                                 testTag = "login_submit_button",
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     errorMessage = null
                                     providerNotice = null
-                                    val valid = if (loginMethod == LoginMethod.MOBILE) {
-                                        if (loginMobile.filter { it.isDigit() }.length < 8) {
-                                            errorMessage = "Enter a valid mobile number (at least 8 digits)."
-                                            false
-                                        } else true
-                                    } else {
-                                        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(loginEmail.trim()).matches()) {
-                                            errorMessage = "Enter a valid email address."
-                                            false
-                                        } else true
-                                    }
-                                    if (!valid) return@EmberPrimaryButton
-                                    if (loginPassword.length < 6) {
-                                        errorMessage = "Password must be at least 6 characters."
+                                    if (!isOnline) {
+                                        errorMessage = if (appLanguage.isRtl) {
+                                            "النت مقطوع — اتأكد من الاتصال قبل تسجيل الدخول."
+                                        } else {
+                                            "Internet disconnected — reconnect before signing in."
+                                        }
                                         return@EmberPrimaryButton
                                     }
-                                    persistDraftIfPresent()
-                                    providerNotice = "Enable ${if (loginMethod == LoginMethod.MOBILE) "Phone" else "Email/Password"} sign-in in Firebase Console (gen-lang-client-0890888981 → Authentication → Sign-in method) for password logins. Tap Continue with Google below to enter ${if (captainForm) "Captain" else "Rider"} mode right now."
+                                    if (loginMethod == LoginMethod.MOBILE) {
+                                        if (loginMobile.filter { it.isDigit() }.length < 10) {
+                                            errorMessage = if (appLanguage.isRtl) {
+                                                "من فضلك أدخل رقم موبايل صحيح (10 أرقام على الأقل)."
+                                            } else {
+                                                "Enter a valid mobile number (at least 10 digits)."
+                                            }
+                                            return@EmberPrimaryButton
+                                        }
+                                        providerNotice = if (appLanguage.isRtl) {
+                                            "تسجيل الدخول بكلمة المرور متاح عن طريق «البريد الإلكتروني». اختر البريد الإلكتروني بالأعلى أو اضغط المتابعة بجوجل بالأسفل."
+                                        } else {
+                                            "Password login works with Email. Switch to the Email tab above or tap Continue with Google below."
+                                        }
+                                        return@EmberPrimaryButton
+                                    }
+                                    val cleanEmail = loginEmail.trim()
+                                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+                                        errorMessage = if (appLanguage.isRtl) {
+                                            "من فضلك أدخل بريد إلكتروني صحيح."
+                                        } else {
+                                            "Enter a valid email address."
+                                        }
+                                        return@EmberPrimaryButton
+                                    }
+                                    if (loginPassword.length < 6) {
+                                        errorMessage = if (appLanguage.isRtl) {
+                                            "كلمة المرور لازم تكون 6 أحرف على الأقل."
+                                        } else {
+                                            "Password must be at least 6 characters."
+                                        }
+                                        return@EmberPrimaryButton
+                                    }
+                                    isEmailAuthLoading = true
+                                    scope.launch {
+                                        try {
+                                            rolePreferences.clearPendingProfile()
+                                            rolePreferences.saveRole(role)
+                                            Firebase.auth.signInWithEmailAndPassword(cleanEmail, loginPassword).await()
+                                            isEmailAuthLoading = false
+                                            onAuthSuccess()
+                                        } catch (e: CancellationException) {
+                                            isEmailAuthLoading = false
+                                            throw e
+                                        } catch (e: Exception) {
+                                            isEmailAuthLoading = false
+                                            errorMessage = friendlyFirebaseAuthError(e, appLanguage.isRtl)
+                                        }
+                                    }
                                 }
                             )
 
@@ -758,65 +812,96 @@ fun AuthScreen(
 
                             EmberPrimaryButton(
                                 text = if (captainForm) strings.submitCaptainBtn else strings.createRiderBtn,
+                                enabled = !isEmailAuthLoading && !isGoogleLoading,
+                                loading = isEmailAuthLoading,
                                 testTag = "register_submit_button",
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     errorMessage = null
                                     providerNotice = null
+                                    val isRtl = appLanguage.isRtl
+                                    if (!isOnline) {
+                                        errorMessage = if (isRtl) {
+                                            "النت مقطوع — اتأكد من الاتصال قبل إنشاء الحساب."
+                                        } else {
+                                            "Internet disconnected — reconnect before creating an account."
+                                        }
+                                        return@EmberPrimaryButton
+                                    }
                                     when {
                                         firstName.trim().length < 2 ->
-                                            errorMessage = "Enter your first name."
+                                            errorMessage = if (isRtl) "من فضلك اكتب الاسم الأول." else "Enter your first name."
                                         middleName.trim().length < 2 ->
-                                            errorMessage = "Enter your middle (second) name."
+                                            errorMessage = if (isRtl) "من فضلك اكتب الاسم الأوسط." else "Enter your middle (second) name."
                                         thirdName.trim().length < 2 ->
-                                            errorMessage = "Enter your third (family) name."
-                                        regMobile.filter { it.isDigit() }.length < 8 ->
-                                            errorMessage = "Enter a valid mobile number (at least 8 digits)."
+                                            errorMessage = if (isRtl) "من فضلك اكتب الاسم الثالث / العائلة." else "Enter your third (family) name."
+                                        regMobile.count { it.isDigit() } < 10 ->
+                                            errorMessage = if (isRtl) "من فضلك أدخل رقم موبايل صحيح (10 أرقام على الأقل)." else "Enter a valid mobile number (at least 10 digits)."
                                         !android.util.Patterns.EMAIL_ADDRESS.matcher(regEmail.trim()).matches() ->
-                                            errorMessage = "Enter a valid email address."
+                                            errorMessage = if (isRtl) "من فضلك أدخل بريد إلكتروني صحيح." else "Enter a valid email address."
                                         regPassword.length < 6 ->
-                                            errorMessage = if (appLanguage.isRtl) {
+                                            errorMessage = if (isRtl) {
                                                 "كلمة المرور لازم تكون 6 أحرف على الأقل."
                                             } else {
                                                 "Password must be at least 6 characters."
                                             }
                                         regConfirmPassword != regPassword ->
-                                            errorMessage = if (appLanguage.isRtl) {
+                                            errorMessage = if (isRtl) {
                                                 "كلمتا المرور غير متطابقتين."
                                             } else {
                                                 "Passwords do not match."
                                             }
                                         captainForm && vehicleMakeModel.trim().length < 3 ->
-                                            errorMessage = "Enter your car make & model."
+                                            errorMessage = if (isRtl) "من فضلك اكتب نوع وموديل المركبة." else "Enter your car make & model."
                                         captainForm && vehicleColor.trim().length < 2 ->
-                                            errorMessage = "Enter your car color."
+                                            errorMessage = if (isRtl) "من فضلك اكتب لون المركبة." else "Enter your car color."
                                         captainForm && vehiclePlate.trim().length < 3 ->
-                                            errorMessage = "Enter your car plate number."
+                                            errorMessage = if (isRtl) "من فضلك اكتب رقم لوحة المركبة." else "Enter your car plate number."
                                         captainForm && !captainDocs.allUploaded ->
-                                            errorMessage = "Please upload all 5 Captain photos (Selfie, ID front/back, License front/back) — ${captainDocs.count}/5 uploaded."
+                                            errorMessage = if (isRtl) {
+                                                "من فضلك ارفع جميع صور مستندات الكابتن (${captainDocs.count}/5)."
+                                            } else {
+                                                "Please upload all 5 Captain photos (Selfie, ID front/back, License front/back) — ${captainDocs.count}/5 uploaded."
+                                            }
                                         else -> {
                                             val fullName = listOf(firstName, middleName, thirdName)
                                                 .map { it.trim() }
                                                 .filter { it.isNotEmpty() }
                                                 .joinToString(" ")
+                                            val cleanEmail = regEmail.trim()
+                                            isEmailAuthLoading = true
                                             scope.launch {
-                                                rolePreferences.savePendingProfile(
-                                                    fullName = fullName,
-                                                    mobileNumber = regMobile.trim(),
-                                                    role = role,
-                                                    vehicleMakeModel = if (captainForm) vehicleMakeModel else "",
-                                                    vehicleColor = if (captainForm) vehicleColor else "",
-                                                    vehiclePlate = if (captainForm) vehiclePlate else "",
-                                                    docsUploadedCount = if (captainForm) captainDocs.count else 0,
-                                                    vehicleType = if (captainForm) vehicleType else VehicleType.CAR,
-                                                    walletNumber = if (captainForm) walletNumber.trim() else "",
-                                                    vehiclePhotoData = if (captainForm) vehiclePhotoData else ""
-                                                )
-                                            }
-                                            providerNotice = if (captainForm) {
-                                                "Captain application saved for \"$fullName\" (5/5 photos attached on device). Enable Email/Password & Phone Auth in Firebase Console for password logins, or tap Continue with Google below to create your Captain profile in Firestore right now!"
-                                            } else {
-                                                "Rider profile saved for \"$fullName\" (${regMobile.trim()}). Enable Email/Password & Phone Auth in Firebase Console for password logins, or tap Continue with Google below to enter right now!"
+                                                try {
+                                                    // Persist profile draft BEFORE creating auth account so EmberViewModel.init always reads complete fields.
+                                                    rolePreferences.savePendingProfile(
+                                                        fullName = fullName,
+                                                        mobileNumber = regMobile.trim(),
+                                                        role = role,
+                                                        vehicleMakeModel = if (captainForm) vehicleMakeModel.trim() else "",
+                                                        vehicleColor = if (captainForm) vehicleColor.trim() else "",
+                                                        vehiclePlate = if (captainForm) vehiclePlate.trim().uppercase() else "",
+                                                        docsUploadedCount = if (captainForm) captainDocs.count else 0,
+                                                        vehicleType = if (captainForm) vehicleType else VehicleType.CAR,
+                                                        walletNumber = if (captainForm) walletNumber.trim() else "",
+                                                        vehiclePhotoData = if (captainForm) vehiclePhotoData else ""
+                                                    )
+                                                    val authResult = Firebase.auth
+                                                        .createUserWithEmailAndPassword(cleanEmail, regPassword)
+                                                        .await()
+                                                    runCatching {
+                                                        authResult.user?.updateProfile(
+                                                            userProfileChangeRequest { displayName = fullName }
+                                                        )?.await()
+                                                    }
+                                                    isEmailAuthLoading = false
+                                                    onAuthSuccess()
+                                                } catch (e: CancellationException) {
+                                                    isEmailAuthLoading = false
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    isEmailAuthLoading = false
+                                                    errorMessage = friendlyFirebaseAuthError(e, isRtl)
+                                                }
                                             }
                                         }
                                     }
@@ -889,7 +974,7 @@ fun AuthScreen(
                         EmberOutlinedButton(
                             text = if (isGoogleLoading) strings.connectingGoogle
                             else if (captainForm) strings.continueGoogleCaptain else strings.continueGoogleRider,
-                            enabled = !isGoogleLoading,
+                            enabled = !isGoogleLoading && !isEmailAuthLoading,
                             accentColor = MaterialTheme.colorScheme.onSurface,
                             testTag = "google_sign_in_button",
                             modifier = Modifier.fillMaxWidth(),
@@ -943,6 +1028,19 @@ fun AuthScreen(
                     }
                     .padding(vertical = 8.dp)
             )
+
+            Text(
+                text = if (appLanguage.isRtl) "سياسة الخصوصية وأمان البيانات والشروط" else "Privacy Policy, Data Safety & Terms",
+                style = MaterialTheme.typography.labelMedium,
+                color = EmberOrangeGlow,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { showPrivacyDialog = true }
+                    .padding(vertical = 12.dp)
+                    .testTag("auth_privacy_policy_button")
+            )
         }
     }
 
@@ -953,6 +1051,60 @@ fun AuthScreen(
             onDismiss = { showRecoveryDialog = false }
         )
     }
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(
+            isAr = appLanguage.isRtl,
+            onDismiss = { showPrivacyDialog = false }
+        )
+    }
+}
+
+private fun friendlyFirebaseAuthError(error: Exception, isRtl: Boolean): String = when (error) {
+    is FirebaseAuthUserCollisionException -> if (isRtl) {
+        "البريد الإلكتروني ده مسجل بالفعل (ممكن يكون عن طريق جوجل). جرّب «تسجيل الدخول» أو «المتابعة بجوجل»."
+    } else {
+        "This email is already registered (possibly with Google). Try Sign In or Continue with Google."
+    }
+    is FirebaseAuthWeakPasswordException -> if (isRtl) {
+        "كلمة المرور ضعيفة، استخدم 6 أحرف أو أرقام على الأقل."
+    } else {
+        "Password is too weak. Use at least 6 characters."
+    }
+    is FirebaseAuthInvalidUserException -> if (isRtl) {
+        "مفيش حساب مسجل بالبريد الإلكتروني ده."
+    } else {
+        "No account found with this email address."
+    }
+    is FirebaseAuthInvalidCredentialsException -> if (isRtl) {
+        "البريد الإلكتروني أو كلمة المرور غير صحيحة."
+    } else {
+        "Invalid email address or password."
+    }
+    is FirebaseNetworkException -> if (isRtl) {
+        "مشكلة في الاتصال بالإنترنت، حاول مرة أخرى."
+    } else {
+        "Network error. Check your internet connection and try again."
+    }
+    is FirebaseAuthException -> when (error.errorCode) {
+        "ERROR_OPERATION_NOT_ALLOWED" -> if (isRtl) {
+            "تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّل في Firebase Console."
+        } else {
+            "Email/Password sign-in is disabled in Firebase Console."
+        }
+        "ERROR_USER_DISABLED" -> if (isRtl) {
+            "الحساب ده موقوف حالياً. تواصل مع الدعم."
+        } else {
+            "This account has been disabled. Contact support."
+        }
+        "ERROR_TOO_MANY_REQUESTS" -> if (isRtl) {
+            "محاولات كتير، استنى شوية وجرب تاني."
+        } else {
+            "Too many attempts. Please wait a moment and try again."
+        }
+        else -> error.localizedMessage ?: if (isRtl) "تعذّر إتمام العملية، حاول مرة أخرى." else "Authentication failed. Please try again."
+    }
+    else -> error.localizedMessage ?: if (isRtl) "تعذّر إتمام العملية، حاول مرة أخرى." else "Authentication failed. Please try again."
 }
 
 @Composable

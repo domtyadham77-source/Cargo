@@ -195,13 +195,14 @@ object GeoHash {
         distanceKm: Double,
         etaMinutes: Int,
         pricing: PricingConfig = PricingConfig(),
-        vehicleType: VehicleType = VehicleType.CAR
+        vehicleType: VehicleType = VehicleType.CAR,
+        insideMostakbal: Boolean = false
     ): Double {
         val base = if (vehicleType == VehicleType.MOTORCYCLE) pricing.motoBaseFare else pricing.baseFare
         val perKm = if (vehicleType == VehicleType.MOTORCYCLE) pricing.motoPerKmRate else pricing.perKmRate
         val perMin = if (vehicleType == VehicleType.MOTORCYCLE) pricing.motoPerMinRate else pricing.perMinRate
-        val minF = pricing.minFareFor(vehicleType)
-        val maxF = pricing.maxFareFor(vehicleType)
+        val minF = pricing.minFareFor(vehicleType, insideMostakbal)
+        val maxF = pricing.maxFareFor(vehicleType, insideMostakbal)
         val raw = (base + (distanceKm * perKm) + (etaMinutes * perMin)) * pricing.surgeMultiplier
         val rounded = round(raw)
         return rounded.coerceIn(minF, maxF)

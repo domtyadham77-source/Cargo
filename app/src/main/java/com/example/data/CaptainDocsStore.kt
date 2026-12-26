@@ -97,6 +97,15 @@ class CaptainDocsStore(context: Context) {
         }
     }
 
+    suspend fun clearAll(): Unit = withContext(Dispatchers.IO) {
+        runCatching {
+            CaptainDocSlot.entries.forEach { slot ->
+                val f = fileFor(slot)
+                if (f.exists()) f.delete()
+            }
+        }
+    }
+
     suspend fun saveFromUri(context: Context, slot: CaptainDocSlot, uri: Uri): Result<Bitmap> = withContext(Dispatchers.IO) {
         runCatching {
             val raw = context.contentResolver.openInputStream(uri)?.use { input ->

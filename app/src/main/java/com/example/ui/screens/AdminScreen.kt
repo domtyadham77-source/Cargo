@@ -42,7 +42,9 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -107,6 +109,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.VehiclePhotoThumb
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.AppThemeId
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -131,6 +134,7 @@ private enum class AdminSection {
     RECOVERY,
     ALERTS,
     RELEASES,
+    THEME,
     REVIEWS
 }
 
@@ -144,6 +148,7 @@ fun AdminDashboardScreen(
     passwordResetRequests: List<PasswordResetRequest> = emptyList(),
     sentNotifications: List<AdminNotification> = emptyList(),
     releaseConfig: AppReleaseConfig = AppReleaseConfig(),
+    activeTheme: AppThemeId = AppThemeId.STANDARD,
     fcmTokenSynced: Boolean = false,
     isBusy: Boolean,
     onSavePricing: (PricingConfig) -> Unit,
@@ -159,6 +164,7 @@ fun AdminDashboardScreen(
     onSendNotification: (targetUserId: String, targetName: String, title: String, body: String) -> Unit = { _, _, _, _ -> },
     onDeleteNotification: (notifId: String) -> Unit = {},
     onSaveReleaseConfig: (AppReleaseConfig) -> Unit = {},
+    onSaveTheme: (AppThemeId) -> Unit = {},
     onGenerateRecoveryCode: (targetContact: String, targetUserId: String, ttlMinutes: Int, fulfillRequestId: String) -> Unit = { _, _, _, _ -> },
     onRevokeRecoveryCode: (code: String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -193,6 +199,7 @@ fun AdminDashboardScreen(
         AdminSection.RECOVERY -> if (isAr) "أكواد الاستعادة" else "Recovery Codes"
         AdminSection.ALERTS -> if (isAr) "الإشعارات" else "Push & Alerts"
         AdminSection.RELEASES -> if (isAr) "التحديثات والإصدارات" else "Updates & Preview"
+        AdminSection.THEME -> if (isAr) "ثيم التطبيق" else "App Theme"
         AdminSection.REVIEWS -> if (isAr) "تقييمات العملاء" else "Reviews"
     }
 
@@ -269,6 +276,7 @@ fun AdminDashboardScreen(
                             AdminSection.RECOVERY -> Icons.Rounded.Key
                             AdminSection.ALERTS -> Icons.Rounded.NotificationsActive
                             AdminSection.RELEASES -> Icons.Rounded.SystemUpdate
+                            AdminSection.THEME -> Icons.Rounded.Palette
                             AdminSection.REVIEWS -> Icons.Rounded.RateReview
                         }
                         val badgeCount = when (section) {
@@ -473,6 +481,12 @@ fun AdminDashboardScreen(
                     onSaveReleaseConfig = onSaveReleaseConfig,
                     modifier = Modifier.weight(1f)
                 )
+                AdminSection.THEME -> AdminThemeSection(
+                    activeTheme = activeTheme,
+                    isBusy = isBusy,
+                    onSaveTheme = onSaveTheme,
+                    modifier = Modifier.weight(1f)
+                )
                 AdminSection.REVIEWS -> AdminReviewsSection(
                     reviews = reviews,
                     modifier = Modifier.weight(1f)
@@ -533,6 +547,8 @@ private fun PricingEditorSection(
     var perMin by remember(config.perMinRate) { mutableStateOf(config.perMinRate.toString()) }
     var minFare by remember(config.minFare) { mutableStateOf(config.minFare.toString()) }
     var maxFare by remember(config.maxFare) { mutableStateOf(config.maxFare.toString()) }
+    var mostakbalMinFare by remember(config.mostakbalMinFare) { mutableStateOf(config.mostakbalMinFare.toString()) }
+    var mostakbalMaxFare by remember(config.mostakbalMaxFare) { mutableStateOf(config.mostakbalMaxFare.toString()) }
     var motoBaseFare by remember(config.motoBaseFare) { mutableStateOf(config.motoBaseFare.toString()) }
     var motoPerKm by remember(config.motoPerKmRate) { mutableStateOf(config.motoPerKmRate.toString()) }
     var motoPerMin by remember(config.motoPerMinRate) { mutableStateOf(config.motoPerMinRate.toString()) }
@@ -545,6 +561,8 @@ private fun PricingEditorSection(
 
     val parsedMinFare = minFare.toDoubleOrNull()?.coerceIn(1.0, 500.0) ?: config.minFare
     val parsedMaxFare = (maxFare.toDoubleOrNull()?.coerceIn(1.0, 10000.0) ?: config.maxFare).coerceAtLeast(parsedMinFare)
+    val parsedMostakbalMin = mostakbalMinFare.toDoubleOrNull()?.coerceIn(1.0, 500.0) ?: config.mostakbalMinFare
+    val parsedMostakbalMax = (mostakbalMaxFare.toDoubleOrNull()?.coerceIn(1.0, 10000.0) ?: config.mostakbalMaxFare).coerceAtLeast(parsedMostakbalMin)
     val parsedMotoMin = motoMinFare.toDoubleOrNull()?.coerceIn(1.0, 500.0) ?: config.motoMinFare
     val parsedMotoMax = (motoMaxFare.toDoubleOrNull()?.coerceIn(1.0, 10000.0) ?: config.motoMaxFare).coerceAtLeast(parsedMotoMin)
 
@@ -554,6 +572,8 @@ private fun PricingEditorSection(
         perMinRate = perMin.toDoubleOrNull()?.coerceIn(0.0, 50.0) ?: config.perMinRate,
         minFare = parsedMinFare,
         maxFare = parsedMaxFare,
+        mostakbalMinFare = parsedMostakbalMin,
+        mostakbalMaxFare = parsedMostakbalMax,
         surgeMultiplier = (round(surge * 10.0) / 10.0).coerceIn(0.5, 5.0),
         currencyLabel = currency.trim().take(8).ifBlank { "EGP" },
         motoBaseFare = motoBaseFare.toDoubleOrNull()?.coerceIn(0.0, 500.0) ?: config.motoBaseFare,
@@ -724,6 +744,45 @@ private fun PricingEditorSection(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         colors = colors,
                         modifier = Modifier.weight(1f).testTag("admin_per_min_input")
+                    )
+                }
+
+                HorizontalDivider(color = CoalBorder)
+
+                // El-Mostakbal City Internal Fare Bounds
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Place, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (isAr) "سعر المشوار جوا مدينة المستقبل" else "Inside El-Mostakbal City",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = if (isAr) "ينطبق على المشاوير اللي بدايتها ونهايتها جوا مدينة المستقبل فقط، والباقي يفضل على السعر العام"
+                    else "Applies only when both pickup and drop-off are inside El-Mostakbal City",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = mostakbalMinFare,
+                        onValueChange = { mostakbalMinFare = it.filter { ch -> ch.isDigit() || ch == '.' }.take(8) },
+                        label = { Text(if (isAr) "أدنى سعر (المستقبل)" else "Min (Mostakbal)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = colors,
+                        modifier = Modifier.weight(1f).testTag("admin_mostakbal_min_fare_input")
+                    )
+                    OutlinedTextField(
+                        value = mostakbalMaxFare,
+                        onValueChange = { mostakbalMaxFare = it.filter { ch -> ch.isDigit() || ch == '.' }.take(8) },
+                        label = { Text(if (isAr) "أقصى سعر (المستقبل)" else "Max (Mostakbal)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = colors,
+                        modifier = Modifier.weight(1f).testTag("admin_mostakbal_max_fare_input")
                     )
                 }
 

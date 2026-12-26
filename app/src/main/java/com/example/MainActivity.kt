@@ -72,8 +72,10 @@ import com.example.ui.i18n.strings
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CargoSplashOverlay
 import com.example.ui.theme.EmberGoTheme
+import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
+import com.example.ui.theme.ThemeCache
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -81,26 +83,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val SplashWindowBg = Color(0xFF08090C)
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        window.setBackgroundDrawable(ColorDrawable(0xFF08090C.toInt()))
+        val themeCache = ThemeCache(applicationContext)
+        val launchTheme = themeCache.readCachedTheme()
+        window.setBackgroundDrawable(ColorDrawable(launchTheme.splashBgColorLong.toInt()))
         super.onCreate(savedInstanceState)
         setContent {
             EmberGoTheme {
-                EmberRootContent()
+                EmberRootContent(
+                    themeCache = themeCache,
+                    launchTheme = launchTheme
+                )
             }
         }
     }
 }
 
 @Composable
-private fun EmberRootContent() {
+private fun EmberRootContent(
+    themeCache: ThemeCache,
+    launchTheme: com.example.ui.theme.AppThemeId
+) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val rolePreferences = remember { RolePreferences(context) }
@@ -161,12 +169,13 @@ private fun EmberRootContent() {
     CompositionLocalProvider(
         LocalLayoutDirection provides if (appLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalAppLanguage provides appLanguage,
-        LocalAppStrings provides appLanguage.strings()
+        LocalAppStrings provides appLanguage.strings(),
+        LocalAppTheme provides launchTheme
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(SplashWindowBg)
+                .background(launchTheme.splashBgColor)
         ) {
             if (user == null) {
                 AuthScreen(
@@ -190,7 +199,8 @@ private fun EmberRootContent() {
                                     locationTracker = LocationTracker(context),
                                     rolePreferences = rolePreferences,
                                     captainDocsStore = CaptainDocsStore(context),
-                                    networkMonitor = networkMonitor
+                                    networkMonitor = networkMonitor,
+                                    themeCache = themeCache
                                 )
                             }
                         }
@@ -198,6 +208,7 @@ private fun EmberRootContent() {
                     EmberAppShell(
                         viewModel = vm,
                         userEmail = user.email.orEmpty(),
+                        splashDismissed = splashDismissed,
                         onToggleLanguage = onToggleLanguage,
                         onInitialProfileSettled = { settledProfileUid = uid }
                     )
@@ -258,6 +269,7 @@ private fun EmberRootContent() {
                 exit = fadeOut(animationSpec = tween(durationMillis = 400))
             ) {
                 CargoSplashOverlay(
+                    theme = launchTheme,
                     onAnimationComplete = { splashAnimationDone = true }
                 )
             }
