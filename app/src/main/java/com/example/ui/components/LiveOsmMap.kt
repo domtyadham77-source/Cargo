@@ -810,7 +810,11 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
         FillLayer(MapLayerIds.HEX_GRID_FILL, MapLayerIds.HEX_GRID_SOURCE).withProperties(
             PropertyFactory.fillColor(android.graphics.Color.parseColor("#FF5A1F")),
             PropertyFactory.fillOpacity(
-                Expression.match(Expression.get("isCenter"), Expression.literal(true), Expression.literal(0.14f), Expression.literal(0.05f))
+                Expression.switchCase(
+                    Expression.toBool(Expression.get("isCenter")),
+                    Expression.literal(0.06f),
+                    Expression.literal(0.02f)
+                )
             )
         )
     )
@@ -818,9 +822,13 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
         LineLayer(MapLayerIds.HEX_GRID_LINE, MapLayerIds.HEX_GRID_SOURCE).withProperties(
             PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF5A1F")),
             PropertyFactory.lineWidth(
-                Expression.match(Expression.get("isCenter"), Expression.literal(true), Expression.literal(2.2f), Expression.literal(1.2f))
+                Expression.switchCase(
+                    Expression.toBool(Expression.get("isCenter")),
+                    Expression.literal(2.0f),
+                    Expression.literal(1.0f)
+                )
             ),
-            PropertyFactory.lineOpacity(0.55f)
+            PropertyFactory.lineOpacity(0.45f)
         )
     )
 
