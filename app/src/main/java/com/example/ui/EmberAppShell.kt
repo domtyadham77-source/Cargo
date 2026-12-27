@@ -11,9 +11,12 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -90,6 +93,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -167,6 +171,7 @@ import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalAmberContainer
 import com.example.ui.theme.SignalGreen
@@ -174,6 +179,7 @@ import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -197,6 +203,7 @@ fun EmberAppShell(
     }
     val appLanguage = LocalAppLanguage.current
     val strings = LocalAppStrings.current
+    val motionConfig = LocalMotionConfig.current
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val role by viewModel.role.collectAsStateWithLifecycle()
@@ -679,9 +686,18 @@ fun EmberAppShell(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
                                 icon = {
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected && !motionConfig.isSimplified) 1.12f else 1f,
+                                        animationSpec = motionConfig.microSpring(),
+                                        label = "navIconScale"
+                                    )
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
-                                        contentDescription = tabLabel(tab, strings)
+                                        contentDescription = tabLabel(tab, strings),
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
                                     )
                                 },
                                 label = {
@@ -729,7 +745,19 @@ fun EmberAppShell(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(tab) },
                                     icon = {
-                                        Icon(tabIcon(tab, selected), contentDescription = tabLabel(tab, strings))
+                                        val iconScale by animateFloatAsState(
+                                            targetValue = if (selected && !motionConfig.isSimplified) 1.12f else 1f,
+                                            animationSpec = motionConfig.microSpring(),
+                                            label = "railIconScale"
+                                        )
+                                        Icon(
+                                            tabIcon(tab, selected),
+                                            contentDescription = tabLabel(tab, strings),
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                        )
                                     },
                                     label = {
                                         Text(
@@ -750,8 +778,14 @@ fun EmberAppShell(
                     }
                 }
 
-                when (selectedTab) {
-                    AppTab.MAP -> {
+                var lastSecondaryTab by remember { mutableStateOf(AppTab.TRIPS) }
+                if (selectedTab != AppTab.MAP && (selectedTab != AppTab.ADMIN || viewModel.isAdmin)) {
+                    lastSecondaryTab = selectedTab
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    // Keep the Map tab mounted so returning to it is instantaneous without reloading MapLibre tiles/styles.
+                    run {
                         val hasFloatingOffers = !isExpanded && role == UserRole.RIDER &&
                             activeRiderRide?.statusEnum == RideStatus.OPEN &&
                             activeOffers.isNotEmpty()
@@ -766,7 +800,7 @@ fun EmberAppShell(
                                     shape = RoundedCornerShape(999.dp),
                                     color = if (role == UserRole.DRIVER) AzureBlueContainer.copy(alpha = 0.96f) else CoalSurface.copy(alpha = 0.96f),
                                     border = BorderStroke(1.dp, if (role == UserRole.DRIVER) AzureBlue.copy(alpha = 0.65f) else CoalBorder),
-                                    shadowElevation = 6.dp,
+                                    shadowElevation = motionConfig.elevation(6.dp),
                                     modifier = Modifier
                                         .weight(1f, fill = false)
                                         .testTag("active_role_badge")
@@ -818,7 +852,8 @@ fun EmberAppShell(
                                                 else -> CoalBorder
                                             }
                                         ),
-                                        shadowElevation = 6.dp
+                                        shadowElevation = motionConfig.elevation(6.dp),
+                                        modifier = Modifier.pressBounce(pressedScale = 0.90f)
                                     ) {
                                         IconButton(
                                             onClick = {
@@ -1110,7 +1145,8 @@ fun EmberAppShell(
                                             shape = CircleShape,
                                             color = CoalSurface.copy(alpha = 0.96f),
                                             border = BorderStroke(1.dp, CoalBorder),
-                                            shadowElevation = 4.dp
+                                            shadowElevation = motionConfig.elevation(4.dp),
+                                            modifier = Modifier.pressBounce(pressedScale = 0.90f)
                                         ) {
                                             IconButton(
                                                 onClick = { viewModel.toggleMapTileStyle() },
@@ -1128,7 +1164,8 @@ fun EmberAppShell(
                                             shape = CircleShape,
                                             color = CoalSurface.copy(alpha = 0.96f),
                                             border = BorderStroke(1.dp, CoalBorder),
-                                            shadowElevation = 4.dp
+                                            shadowElevation = motionConfig.elevation(4.dp),
+                                            modifier = Modifier.pressBounce(pressedScale = 0.90f)
                                         ) {
                                             IconButton(
                                                 onClick = { viewModel.requestFitRoute() },
@@ -1164,7 +1201,7 @@ fun EmberAppShell(
                                         shape = RoundedCornerShape(16.dp),
                                         color = SignalGreenContainer.copy(alpha = 0.95f),
                                         border = BorderStroke(1.dp, SignalGreen.copy(alpha = 0.7f)),
-                                        shadowElevation = 6.dp,
+                                        shadowElevation = motionConfig.elevation(6.dp),
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
                                             .padding(start = 12.dp, bottom = bottomOverlayOffsetDp + 14.dp)
@@ -1209,7 +1246,7 @@ fun EmberAppShell(
                                         shape = RoundedCornerShape(16.dp),
                                         color = SignalAmberContainer.copy(alpha = 0.96f),
                                         border = BorderStroke(1.2.dp, SignalAmber.copy(alpha = 0.85f)),
-                                        shadowElevation = 6.dp,
+                                        shadowElevation = motionConfig.elevation(6.dp),
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .padding(
@@ -1281,7 +1318,7 @@ fun EmberAppShell(
                                         shape = RoundedCornerShape(16.dp),
                                         color = CoalCard.copy(alpha = 0.96f),
                                         border = BorderStroke(1.5.dp, EmberOrange),
-                                        shadowElevation = 8.dp,
+                                        shadowElevation = motionConfig.elevation(8.dp),
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .padding(
@@ -1436,7 +1473,7 @@ fun EmberAppShell(
                                     shape = RoundedCornerShape(0.dp),
                                     color = CoalSurface,
                                     border = BorderStroke(1.dp, CoalBorder),
-                                    shadowElevation = 12.dp,
+                                    shadowElevation = motionConfig.elevation(12.dp),
                                     modifier = Modifier
                                         .width(sideSheetWidth)
                                         .fillMaxHeight()
@@ -1450,7 +1487,7 @@ fun EmberAppShell(
                                 }
                             }
                         } else {
-                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
                                 val density = LocalDensity.current
                                 val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                                 val topSafePx = WindowInsets.safeDrawing.getTop(density).toFloat()
@@ -1507,11 +1544,8 @@ fun EmberAppShell(
                                     scope.launch {
                                         sheetHeightPx.animateTo(
                                             targetValue = targetPx,
-                                            initialVelocity = -velocityY,
-                                            animationSpec = spring(
-                                                dampingRatio = 0.86f,
-                                                stiffness = 380f
-                                            )
+                                            initialVelocity = if (motionConfig.isSimplified) 0f else -velocityY,
+                                            animationSpec = motionConfig.sheetSpring()
                                         )
                                     }
                                 }
@@ -1526,7 +1560,7 @@ fun EmberAppShell(
                                         if (abs(sheetHeightPx.value - target) > 1f) {
                                             sheetHeightPx.animateTo(
                                                 targetValue = target,
-                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                                                animationSpec = motionConfig.sheetSpring()
                                             )
                                         }
                                     }
@@ -1539,7 +1573,7 @@ fun EmberAppShell(
                                             sheetDetent = PortraitSheetDetent.COLLAPSED
                                             sheetHeightPx.animateTo(
                                                 targetValue = currentCollapsed,
-                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                                                animationSpec = motionConfig.sheetSpring()
                                             )
                                         }
                                     } else {
@@ -1554,7 +1588,7 @@ fun EmberAppShell(
                                             }
                                             sheetHeightPx.animateTo(
                                                 targetValue = targetPx,
-                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f)
+                                                animationSpec = motionConfig.sheetSpring()
                                             )
                                         }
                                     }
@@ -1568,14 +1602,14 @@ fun EmberAppShell(
                                         sheetDetent = PortraitSheetDetent.COLLAPSED
                                         sheetHeightPx.animateTo(
                                             targetValue = currentCollapsed,
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+                                            animationSpec = motionConfig.sheetSpring()
                                         )
                                     } else if (wasPickingOnMap) {
                                         wasPickingOnMap = false
                                         sheetDetent = PortraitSheetDetent.HALF
                                         sheetHeightPx.animateTo(
                                             targetValue = currentHalf,
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                                            animationSpec = motionConfig.sheetSpring()
                                         )
                                     }
                                 }
@@ -1637,29 +1671,52 @@ fun EmberAppShell(
                                     }
                                 }
 
-                                val currentSheetHeightPx = sheetHeightPx.value.coerceIn(collapsedHeightPx, expandedHeightPx)
-                                val currentSheetHeightDp = with(density) { currentSheetHeightPx.toDp() }
-                                val expandFraction = ((currentSheetHeightPx - halfHeightPx) /
-                                    (expandedHeightPx - halfHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                val mapControlsAlpha = (1f - expandFraction * 2.2f).coerceIn(0f, 1f)
-                                val routeCardAlpha = (1f - expandFraction * 1.9f).coerceIn(0f, 1f)
-                                val collapseOpenFraction = ((currentSheetHeightPx - collapsedHeightPx) /
-                                    (halfHeightPx - collapsedHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                val bodyAlpha = ((collapseOpenFraction - 0.06f) / 0.34f).coerceIn(0f, 1f)
-                                val peekSummaryAlpha = (1f - collapseOpenFraction * 2.5f).coerceIn(0f, 1f)
+                                // Derive settled detent dimensions once per snap instead of recomposing every drag pixel.
+                                val settledHeightPx = when (sheetDetent) {
+                                    PortraitSheetDetent.COLLAPSED -> collapsedHeightPx
+                                    PortraitSheetDetent.HALF -> halfHeightPx
+                                    PortraitSheetDetent.EXPANDED -> expandedHeightPx
+                                }
+                                val settledSheetHeightDp = with(density) { settledHeightPx.toDp() }
+                                val expandedHeightDp = with(density) { expandedHeightPx.toDp() }
+                                val sheetContentBottomInsetDp = with(density) {
+                                    (expandedHeightPx - settledHeightPx).coerceAtLeast(0f).toDp()
+                                }
+                                val showRouteCard by remember(halfHeightPx, expandedHeightPx) {
+                                    derivedStateOf {
+                                        val frac = ((sheetHeightPx.value - halfHeightPx) /
+                                            (expandedHeightPx - halfHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        (1f - frac * 1.9f) > 0.02f
+                                    }
+                                }
+                                val showPeekSummary by remember(collapsedHeightPx, halfHeightPx) {
+                                    derivedStateOf {
+                                        val openFrac = ((sheetHeightPx.value - collapsedHeightPx) /
+                                            (halfHeightPx - collapsedHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        (1f - openFrac * 2.5f) > 0.05f
+                                    }
+                                }
+                                val blockBodyTouches by remember(collapsedHeightPx, halfHeightPx) {
+                                    derivedStateOf {
+                                        val openFrac = ((sheetHeightPx.value - collapsedHeightPx) /
+                                            (halfHeightPx - collapsedHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        ((openFrac - 0.06f) / 0.34f).coerceIn(0f, 1f) <= 0.05f
+                                    }
+                                }
+                                val settledOverlayAlpha = if (sheetDetent == PortraitSheetDetent.EXPANDED) 0f else 1f
 
-                                // Layer 0: Constant full-bleed map (never re-measures during sheet drag)
+                                // Layer 0: Constant full-bleed map (never re-measures or recomposes during sheet drag)
                                 mapContent(
                                     Modifier.fillMaxSize(),
-                                    currentSheetHeightDp,
-                                    mapControlsAlpha,
+                                    settledSheetHeightDp,
+                                    settledOverlayAlpha,
                                     false
                                 ) { held ->
                                     isMapHeld = held
                                 }
 
                                 // Layer 1: Compact Route Summary Card + Floating Offers right below top bar
-                                if (routeCardAlpha > 0.02f) {
+                                if (showRouteCard) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1671,7 +1728,11 @@ fun EmberAppShell(
                                                 )
                                             )
                                             .padding(horizontal = 10.dp, vertical = 2.dp)
-                                            .graphicsLayer { alpha = routeCardAlpha },
+                                            .graphicsLayer {
+                                                val frac = ((sheetHeightPx.value - currentHalf) /
+                                                    (currentExpanded - currentHalf).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                alpha = (1f - frac * 1.9f).coerceIn(0f, 1f)
+                                            },
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Spacer(Modifier.height(with(density) { topRowHeightPx.toDp() } + 4.dp))
@@ -1679,17 +1740,21 @@ fun EmberAppShell(
                                     }
                                 }
 
-                                // Layer 2: Smooth Spring-Draggable Bottom Sheet
+                                // Layer 2: GPU-translated Bottom Sheet (constant height = ZERO re-measure during drag!)
                                 Surface(
                                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                                     color = CoalSurface,
                                     border = BorderStroke(1.dp, CoalBorder),
-                                    shadowElevation = 16.dp,
+                                    shadowElevation = motionConfig.elevation(16.dp),
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .zIndex(2f)
                                         .fillMaxWidth()
-                                        .height(currentSheetHeightDp)
+                                        .height(expandedHeightDp)
+                                        .graphicsLayer {
+                                            val clamped = sheetHeightPx.value.coerceIn(currentCollapsed, currentExpanded)
+                                            translationY = (currentExpanded - clamped).coerceAtLeast(0f)
+                                        }
                                 ) {
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         // Pinned Interactive Handle Header (always reachable to pull down or pull all the way up)
@@ -1759,7 +1824,7 @@ fun EmberAppShell(
                                                     scope.launch {
                                                         sheetHeightPx.animateTo(
                                                             targetValue = target,
-                                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                                                            animationSpec = motionConfig.sheetSpring()
                                                         )
                                                     }
                                                 }
@@ -1777,11 +1842,15 @@ fun EmberAppShell(
                                                         if (isDraggingSheet) EmberOrangeGlow else CoalBorder
                                                     )
                                             )
-                                            if (peekSummaryAlpha > 0.05f) {
+                                            if (showPeekSummary) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .graphicsLayer { alpha = peekSummaryAlpha },
+                                                        .graphicsLayer {
+                                                            val openFrac = ((sheetHeightPx.value - currentCollapsed) /
+                                                                (currentHalf - currentCollapsed).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                            alpha = (1f - openFrac * 2.5f).coerceIn(0f, 1f)
+                                                        },
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
@@ -1839,12 +1908,17 @@ fun EmberAppShell(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxWidth()
+                                                .padding(bottom = sheetContentBottomInsetDp)
                                                 .clipToBounds()
                                                 .nestedScroll(sheetNestedScroll)
-                                                .graphicsLayer { alpha = bodyAlpha }
+                                                .graphicsLayer {
+                                                    val openFrac = ((sheetHeightPx.value - currentCollapsed) /
+                                                        (currentHalf - currentCollapsed).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    alpha = ((openFrac - 0.06f) / 0.34f).coerceIn(0f, 1f)
+                                                }
                                         ) {
                                             sheetBodyContent()
-                                            if (bodyAlpha <= 0.05f) {
+                                            if (blockBodyTouches) {
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
@@ -1882,6 +1956,37 @@ fun EmberAppShell(
                         }
                     }
 
+                    // Secondary tabs slide smoothly over the warm Map layer and consume stray taps at Main pass.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = selectedTab != AppTab.MAP,
+                        enter = motionConfig.overlayEnter(),
+                        exit = motionConfig.overlayExit(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(10f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(CoalVoid)
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Main)
+                                                .changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                        ) {
+                            AnimatedContent(
+                                targetState = lastSecondaryTab,
+                                transitionSpec = { motionConfig.tabTransform() },
+                                label = "secondaryTabSwitch",
+                                modifier = Modifier.fillMaxSize()
+                            ) { tab ->
+                                when (tab) {
+                    AppTab.MAP -> Unit
                     AppTab.TRIPS -> TripsHistoryScreen(
                         history = history,
                         onDeleteTrip = viewModel::deleteTripFromHistory,
@@ -2015,6 +2120,10 @@ fun EmberAppShell(
                             )
                         )
                     }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2041,8 +2150,10 @@ fun EmberAppShell(
             )
         AnimatedVisibility(
             visible = alertText != null,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = if (motionConfig.isSimplified) fadeIn(tween(0))
+            else slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(180)),
+            exit = if (motionConfig.isSimplified) fadeOut(tween(0))
+            else slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(130)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(
@@ -2068,7 +2179,7 @@ fun EmberAppShell(
                             else -> EmberOrange
                         }
                     ),
-                    shadowElevation = 10.dp,
+                    shadowElevation = motionConfig.elevation(10.dp),
                     modifier = Modifier
                         .widthIn(max = 560.dp)
                         .fillMaxWidth()

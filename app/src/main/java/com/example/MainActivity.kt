@@ -74,9 +74,11 @@ import com.example.ui.screens.CargoSplashOverlay
 import com.example.ui.theme.EmberGoTheme
 import com.example.ui.theme.AppIconSwitcher
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
 import com.example.ui.theme.ThemeCache
+import com.example.ui.theme.rememberMotionConfig
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -176,11 +178,14 @@ private fun EmberRootContent(
         }
     }
 
+    val motionConfig = rememberMotionConfig()
+
     CompositionLocalProvider(
         LocalLayoutDirection provides if (appLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalAppLanguage provides appLanguage,
         LocalAppStrings provides appLanguage.strings(),
-        LocalAppTheme provides launchTheme
+        LocalAppTheme provides launchTheme,
+        LocalMotionConfig provides motionConfig
     ) {
         Box(
             modifier = Modifier

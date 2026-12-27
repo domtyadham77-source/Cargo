@@ -65,6 +65,7 @@ import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeGlow
+import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.MapGround
 import com.example.ui.theme.TextSecondary
 import org.maplibre.android.MapLibre
@@ -228,6 +229,7 @@ fun LiveOsmMap(
     val currentPickTarget by rememberUpdatedState(pickTarget)
     val currentCanQuickTapMap by rememberUpdatedState(canQuickTapMap)
     val currentUseDarkTiles by rememberUpdatedState(useDarkTiles)
+    val motionConfig = LocalMotionConfig.current
 
     var tappedPoiCallout by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -642,15 +644,17 @@ fun LiveOsmMap(
         if (recenterTrigger > 0) {
             val mlMap = controller.map ?: return@LaunchedEffect
             val target = if (ServiceArea.contains(userLocation)) userLocation else ServiceArea.PRIMARY_HUB
-            mlMap.animateCamera(
-                CameraUpdateFactory.newCameraPosition(
-                    CameraPosition.Builder()
-                        .target(MlLatLng(target.lat, target.lng))
-                        .zoom(15.4)
-                        .build()
-                ),
-                550
+            val update = CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(MlLatLng(target.lat, target.lng))
+                    .zoom(15.4)
+                    .build()
             )
+            if (motionConfig.isSimplified) {
+                mlMap.moveCamera(update)
+            } else {
+                mlMap.animateCamera(update, 360)
+            }
         }
     }
 
@@ -665,7 +669,7 @@ fun LiveOsmMap(
                 dropoff?.let { add(it) }
                 driverPosition?.let { add(it) }
             }
-            fitPointsOnMapLibre(mlMap, pts, userLocation)
+            fitPointsOnMapLibre(mlMap, pts, userLocation, instant = motionConfig.isSimplified)
         }
     }
 
@@ -691,7 +695,7 @@ fun LiveOsmMap(
                     shape = RoundedCornerShape(14.dp),
                     color = CoalCard.copy(alpha = 0.96f),
                     border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.6f)),
-                    shadowElevation = 6.dp,
+                    shadowElevation = motionConfig.elevation(6.dp),
                     modifier = Modifier.widthIn(max = 260.dp)
                 ) {
                     Row(
@@ -1086,22 +1090,30 @@ private fun shortestBearingDelta(from: Double, to: Double): Double {
     return diff
 }
 
-private fun fitPointsOnMapLibre(map: MapLibreMap, points: List<LatLng>, fallback: LatLng) {
+private fun fitPointsOnMapLibre(
+    map: MapLibreMap,
+    points: List<LatLng>,
+    fallback: LatLng,
+    instant: Boolean = false
+) {
+    fun applyCamera(update: org.maplibre.android.camera.CameraUpdate, durationMs: Int) {
+        if (instant) map.moveCamera(update) else map.animateCamera(update, durationMs)
+    }
     if (points.isEmpty()) {
-        map.animateCamera(
+        applyCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder().target(MlLatLng(fallback.lat, fallback.lng)).zoom(14.8).build()
             ),
-            450
+            340
         )
         return
     }
     if (points.size == 1) {
-        map.animateCamera(
+        applyCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder().target(MlLatLng(points[0].lat, points[0].lng)).zoom(15.4).build()
             ),
-            450
+            340
         )
         return
     }
@@ -1122,16 +1134,16 @@ private fun fitPointsOnMapLibre(map: MapLibreMap, points: List<LatLng>, fallback
         minLng.coerceAtLeast(-180.0)
     )
     runCatching {
-        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120, 220, 120, 260), 520)
+        applyCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120, 220, 120, 260), 380)
     }.onFailure {
-        map.animateCamera(
+        applyCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder()
                     .target(MlLatLng((minLat + maxLat) / 2.0, (minLng + maxLng) / 2.0))
                     .zoom(13.5)
                     .build()
             ),
-            450
+            340
         )
     }
 }

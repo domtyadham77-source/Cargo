@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +77,7 @@ import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
+import com.example.ui.theme.pressScale
 
 @Composable
 fun EmberPrimaryButton(
@@ -87,9 +90,12 @@ fun EmberPrimaryButton(
     contentColor: Color = CoalVoid,
     testTag: String? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isInteractive = enabled && !loading
     Button(
         onClick = onClick,
-        enabled = enabled && !loading,
+        enabled = isInteractive,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
@@ -101,6 +107,7 @@ fun EmberPrimaryButton(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         modifier = modifier
             .heightIn(min = 52.dp)
+            .pressScale(interactionSource = interactionSource, enabled = isInteractive, pressedScale = 0.96f)
             .let { if (testTag != null) it.testTag(testTag) else it }
     ) {
         if (loading) {
@@ -129,15 +136,18 @@ fun EmberOutlinedButton(
     accentColor: Color = EmberOrangeGlow,
     testTag: String? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.2.dp, if (enabled) CoalBorder else CoalCard),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         modifier = modifier
             .heightIn(min = 48.dp)
+            .pressScale(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.965f)
             .let { if (testTag != null) it.testTag(testTag) else it }
     ) {
         Text(

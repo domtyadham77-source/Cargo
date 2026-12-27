@@ -116,6 +116,8 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.LocalMotionConfig
+import com.example.ui.theme.pressBounce
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -148,6 +150,7 @@ fun AuthScreen(
     val docsStore = remember { CaptainDocsStore(context.applicationContext) }
     val appLanguage = LocalAppLanguage.current
     val strings = LocalAppStrings.current
+    val motionConfig = LocalMotionConfig.current
 
     var selectedRole by remember { mutableStateOf(UserRole.RIDER) }
     var activeTab by remember { mutableStateOf(AuthTab.LOGIN) }
@@ -446,12 +449,12 @@ fun AuthScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = CoalSurface,
                 border = BorderStroke(1.dp, if (isCaptain) EmberOrange.copy(alpha = 0.4f) else CoalBorder),
-                shadowElevation = 8.dp,
+                shadowElevation = motionConfig.elevation(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 AnimatedContent(
                     targetState = activeTab to selectedRole,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = { motionConfig.tabTransform() },
                     label = "authFormSwitch"
                 ) { (tab, role) ->
                     val captainForm = role == UserRole.DRIVER
@@ -1327,6 +1330,7 @@ private fun OutsideRoleCard(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 78.dp)
+            .pressBounce(pressedScale = 0.96f)
             .testTag(testTag)
     ) {
         Column(
@@ -1382,6 +1386,7 @@ private fun AuthSegmentButton(
     val fg by animateColorAsState(if (selected) CoalVoid else TextSecondary, label = "authTabFg")
     Box(
         modifier = modifier
+            .pressBounce(pressedScale = 0.95f)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .heightIn(min = 48.dp)
@@ -1414,6 +1419,7 @@ private fun MethodToggleChip(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 48.dp)
+            .pressBounce(pressedScale = 0.95f)
             .testTag(testTag)
     ) {
         Row(

@@ -26,6 +26,8 @@ import com.example.ui.theme.CoalCard
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
+import com.example.ui.theme.LocalMotionConfig
+import com.example.ui.theme.pressBounce
 
 enum class AppLanguage(val code: String, val isRtl: Boolean) {
     EN("en", false),
@@ -507,14 +509,16 @@ fun LanguageToggleButton(
     modifier: Modifier = Modifier
 ) {
     val isArabic = currentLanguage == AppLanguage.AR
+    val motionConfig = LocalMotionConfig.current
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = if (isArabic) EmberOrangeContainer else CoalCard.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, if (isArabic) EmberOrange else CoalBorder),
         onClick = onToggle,
-        shadowElevation = 4.dp,
+        shadowElevation = motionConfig.elevation(4.dp),
         modifier = modifier
             .heightIn(min = 48.dp)
+            .pressBounce(pressedScale = 0.93f)
             .testTag("language_toggle_button")
     ) {
         Row(

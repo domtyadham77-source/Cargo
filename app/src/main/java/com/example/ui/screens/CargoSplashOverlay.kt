@@ -133,12 +133,8 @@ private fun createSplashAssets(context: Context): SplashAssets? {
     )
 }
 
-internal fun isReduceMotionEnabled(context: Context): Boolean {
-    val animatorScale = runCatching {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-    }.getOrDefault(1f)
-    return animatorScale <= 0f
-}
+internal fun isReduceMotionEnabled(context: Context): Boolean =
+    com.example.ui.theme.readMotionConfig(context).isSimplified
 
 /**
  * Native Compose Canvas splash dispatcher supporting Standard, Ramadan, Eid al-Fitr, and Eid al-Adha.
