@@ -52,5 +52,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp project/app/build/outputs/apk/debug/app-debug.apk EmberGo.apk
-          gh release create "build-${{ github.run_number }}" EmberGo.apk --title "EmberGo build ${{ github.run_number }}" --notes "APK"
+          cp project/app/build/outputs/apk/debug/app-debug.apk Cargo.apk
+          gh release create "build-${{ github.run_number }}" Cargo.apk --title "Cargo build ${{ github.run_number }}" --notes "APK"

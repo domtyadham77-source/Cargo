@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +72,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -84,6 +86,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -126,19 +130,26 @@ import com.example.ui.components.VehiclePhotoThumb
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.AzureBlue
+import com.example.ui.theme.AzureBlueContainer
+import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
 import com.example.ui.theme.CoalSurface
+import com.example.ui.theme.CoalVoid
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.EmberOrangeGlow
+import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalAmberContainer
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
+import com.example.ui.theme.SignalRedContainer
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -179,8 +190,10 @@ fun RiderFlowSheet(
     nearestMotoEtaMin: Int? = null,
     openPickupTrigger: Int = 0,
     openDropoffTrigger: Int = 0,
+    openCancelTrigger: Int = 0,
     onConsumePickupTrigger: () -> Unit = {},
     onConsumeDropoffTrigger: () -> Unit = {},
+    onConsumeCancelTrigger: () -> Unit = {},
     onRequestRide: () -> Unit,
     onBumpActiveFare: (Double) -> Unit,
     onSelectSort: (OfferSortMode) -> Unit,
@@ -211,6 +224,12 @@ fun RiderFlowSheet(
         if (openDropoffTrigger > 0) {
             pickingDropoff = true
             onConsumeDropoffTrigger()
+        }
+    }
+    LaunchedEffect(openCancelTrigger) {
+        if (openCancelTrigger > 0) {
+            showCancelDialog = true
+            onConsumeCancelTrigger()
         }
     }
 
@@ -298,16 +317,29 @@ fun RiderFlowSheet(
     }
 
     if (showCancelDialog) {
-        CancelReasonDialog(
-            defaultAccountName = currentAccountName,
-            isAr = isAr,
-            isBusy = isBusy,
-            onConfirm = { name, reason ->
-                showCancelDialog = false
-                onCancelRide(name, reason)
-            },
-            onDismiss = { showCancelDialog = false }
-        )
+        if (activeRide?.statusEnum == RideStatus.OPEN) {
+            QuickSearchCancelDialog(
+                hasOffers = offers.isNotEmpty(),
+                isAr = isAr,
+                isBusy = isBusy,
+                onConfirmCancel = { reason ->
+                    showCancelDialog = false
+                    onCancelRide(currentAccountName, reason)
+                },
+                onKeepSearching = { showCancelDialog = false }
+            )
+        } else {
+            CancelReasonDialog(
+                defaultAccountName = currentAccountName,
+                isAr = isAr,
+                isBusy = isBusy,
+                onConfirm = { name, reason ->
+                    showCancelDialog = false
+                    onCancelRide(name, reason)
+                },
+                onDismiss = { showCancelDialog = false }
+            )
+        }
     }
 
     if (pickingPickup) {
@@ -1192,15 +1224,87 @@ fun RiderFloatingOffersStack(
     onSelectSort: (OfferSortMode) -> Unit,
     onAcceptOffer: (RideOffer) -> Unit,
     onDeclineOffer: (RideOffer) -> Unit,
+    onCancelRequest: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = LocalAppLanguage.current.isRtl
+    val motionConfig = LocalMotionConfig.current
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Focused offer selection header: Cancel request + Verified captains trust badge + live count
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (onCancelRequest != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = CoalSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, SignalRed.copy(alpha = 0.45f)),
+                    onClick = onCancelRequest,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .pressBounce(enabled = !isBusy, pressedScale = 0.95f)
+                        .testTag("offers_header_cancel_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = if (isAr) "إلغاء الطلب" else "Cancel request",
+                            tint = SignalRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isAr) "إلغاء الطلب" else "Cancel request",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = AzureBlueContainer.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = AzureBlueGlow,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isAr) "كباتن موثّقين" else "Verified captains",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AzureBlueGlow,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Title & Sort Bar
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = CoalSurface.copy(alpha = 0.94f),
             border = BorderStroke(1.dp, CoalBorder),
             modifier = Modifier.fillMaxWidth()
@@ -1208,17 +1312,25 @@ fun RiderFloatingOffersStack(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = if (isAr) "${offers.size} عرض متاح" else "${offers.size} offer(s)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SignalGreen,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = if (isAr) "اختار كابتن" else "Choose a captain",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (isAr) "${offers.size} عرض متاح دلوقتي" else "${offers.size} live offer(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SignalGreen,
+                        maxLines = 1
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1238,7 +1350,9 @@ fun RiderFloatingOffersStack(
                                 selectedContainerColor = EmberOrangeContainer,
                                 selectedLabelColor = EmberOrangeGlow
                             ),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressBounce(pressedScale = 0.94f)
                         )
                     }
                 }
@@ -1248,17 +1362,25 @@ fun RiderFloatingOffersStack(
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 8.dp)
+            contentPadding = PaddingValues(bottom = 12.dp)
         ) {
             items(offers, key = { "${it.id}_${it.expiresAtMillis}" }) { offer ->
-                DriverOfferCard(
-                    offer = offer,
-                    currencyLabel = currencyLabel,
-                    riderBudget = riderBudget,
-                    isBusy = isBusy,
-                    onAccept = { onAcceptOffer(offer) },
-                    onDecline = { onDeclineOffer(offer) }
-                )
+                Box(
+                    modifier = if (motionConfig.isSimplified) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth().animateItem()
+                    }
+                ) {
+                    DriverOfferCard(
+                        offer = offer,
+                        currencyLabel = currencyLabel,
+                        riderBudget = riderBudget,
+                        isBusy = isBusy,
+                        onAccept = { onAcceptOffer(offer) },
+                        onDecline = { onDeclineOffer(offer) }
+                    )
+                }
             }
         }
     }
@@ -1282,15 +1404,50 @@ private fun RiderBiddingContent(
     onCancel: () -> Unit
 ) {
     val isAr = LocalAppLanguage.current.isRtl
+    val motionConfig = LocalMotionConfig.current
+
     var elapsedSec by remember(ride.id) { mutableIntStateOf(0) }
+    var nextCheckInSec by remember(ride.id) { mutableIntStateOf(45) }
+    var showLongSearchPrompt by remember(ride.id) { mutableStateOf(false) }
+
+    // Reset long-search prompt if offers arrive
+    LaunchedEffect(offers.isNotEmpty()) {
+        if (offers.isNotEmpty()) {
+            showLongSearchPrompt = false
+        }
+    }
+
     LaunchedEffect(ride.id) {
         while (true) {
             delay(1000L)
             elapsedSec++
+            if (offers.isEmpty() && !showLongSearchPrompt && elapsedSec >= nextCheckInSec) {
+                showLongSearchPrompt = true
+            }
         }
     }
+
+    var targetFare by remember(ride.id, ride.riderOfferFare) { mutableDoubleStateOf(ride.riderOfferFare) }
+    val pendingDelta = targetFare - ride.riderOfferFare
+    val hasPendingFareChange = kotlin.math.abs(pendingDelta) >= 1.0
+
     val timerText = "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60)
     val vehicleLabel = if (isAr) ride.vehicleTypeEnum.labelAr else ride.vehicleTypeEnum.labelEn
+
+    val statusPhase = (elapsedSec / 6) % 3
+    val searchHeadline = when {
+        offers.isNotEmpty() -> if (isAr) "اختار عرض من الكباتن (${offers.size})" else "Choose a captain (${offers.size})"
+        statusPhase == 0 -> if (isAr) "بنعرض سعرك على الكباتن" else "Sharing your fare with captains"
+        statusPhase == 1 -> if (isAr) "في انتظار ردود الكباتن" else "Waiting for captain offers"
+        else -> if (isAr) "بنوسّع نطاق البحث في منطقتك" else "Expanding search radius nearby"
+    }
+    val searchSubtitle = when {
+        offers.isNotEmpty() -> "${ride.pickupName} → ${ride.dropoffName}"
+        nearbyDriverCount > 0 -> if (isAr) "$nearbyDriverCount كابتن متصل قريب منك دلوقتي"
+        else "$nearbyDriverCount online captain(s) nearby"
+        else -> if (isAr) "أول ما كابتن قريب يتصل هيوصلك عرضه فوراً"
+        else "You'll see offers as soon as a nearby captain responds"
+    }
 
     if (showOffersInline && offers.isNotEmpty()) {
         Row(
@@ -1311,7 +1468,9 @@ private fun RiderBiddingContent(
                         selectedContainerColor = EmberOrangeContainer,
                         selectedLabelColor = EmberOrangeGlow
                     ),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .pressBounce(pressedScale = 0.94f)
                 )
             }
         }
@@ -1329,89 +1488,196 @@ private fun RiderBiddingContent(
 
     val compactBottomMode = !showOffersInline && offers.isNotEmpty()
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = CoalCard,
-        border = BorderStroke(1.dp, if (offers.isNotEmpty()) SignalGreen.copy(alpha = 0.45f) else EmberOrange.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, if (offers.isNotEmpty()) SignalGreen.copy(alpha = 0.5f) else EmberOrange.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Live Header + Elapsed Timer
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (offers.isEmpty()) {
-                            if (isAr) "بندوّر على أنسب كابتن" else "Finding the best captain"
-                        } else {
-                            if (isAr) "اختار عرض من الكباتن (${offers.size})" else "Accept an offer from a driver (${offers.size})"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (offers.isEmpty()) {
-                            if (isAr) "طلبك ظاهر دلوقتي لـ ${nearbyDriverCount.coerceAtLeast(1)} كابتن قريب منك"
-                            else "Visible to ${nearbyDriverCount.coerceAtLeast(1)} nearby captain(s)"
-                        } else {
-                            "${ride.pickupName} → ${ride.dropoffName}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (offers.isEmpty()) SignalGreen else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                StatusPill(
-                    text = timerText,
-                    containerColor = CoalElevated,
-                    contentColor = EmberOrangeGlow
-                )
-            }
-
-            if (offers.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(EmberOrangeContainer),
+                            .background(if (offers.isNotEmpty()) SignalGreenContainer else EmberOrangeContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(56.dp),
-                            color = EmberOrangeGlow,
-                            strokeWidth = 3.dp
-                        )
                         Icon(
                             imageVector = if (ride.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
                             contentDescription = vehicleLabel,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(26.dp)
+                            tint = if (offers.isNotEmpty()) SignalGreen else EmberOrangeGlow,
+                            modifier = Modifier.size(21.dp)
                         )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = searchHeadline,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = searchSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (offers.isEmpty() && nearbyDriverCount > 0) SignalGreen else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                StatusPill(
+                    text = timerText,
+                    containerColor = CoalElevated,
+                    contentColor = if (offers.isNotEmpty()) SignalGreen else EmberOrangeGlow
+                )
+            }
+
+            // Lightweight linear search progress bar (static subtle bar in Battery Saver / Reduce Motion)
+            if (offers.isEmpty()) {
+                if (motionConfig.isSimplified) {
+                    LinearProgressIndicator(
+                        progress = { ((elapsedSec % 12) / 12f).coerceIn(0.15f, 1f) },
+                        color = EmberOrange,
+                        trackColor = CoalElevated,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = EmberOrange,
+                        trackColor = CoalElevated,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
+            }
+
+            // Interactive Fare Adjuster (-5 | bold target fare | +5) + Confirm button
+            val canDecrease = (targetFare - minAllowedFare) >= 1.0 && !isBusy
+            val canIncrease = (maxAllowedFare - targetFare) >= 1.0 && !isBusy
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CoalElevated,
+                border = BorderStroke(1.dp, if (hasPendingFareChange) EmberOrange.copy(alpha = 0.65f) else CoalBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (canDecrease) CoalCard else CoalCard.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, if (canDecrease) CoalBorder else CoalBorder.copy(alpha = 0.35f)),
+                        enabled = canDecrease,
+                        onClick = {
+                            targetFare = (targetFare - 5.0).coerceAtLeast(minAllowedFare)
+                        },
+                        modifier = Modifier
+                            .pressBounce(enabled = canDecrease, pressedScale = 0.90f)
+                            .testTag("lower_offer_5")
+                    ) {
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = if (isAr) "تقليل السعر" else "Decrease fare",
+                                tint = if (canDecrease) MaterialTheme.colorScheme.onSurface else TextSecondary.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "${targetFare.toInt()} $currencyLabel",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = if (hasPendingFareChange) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = when {
+                                pendingDelta >= 1.0 -> if (isAr) "زيادة +${pendingDelta.toInt()} لقبول أسرع" else "+${pendingDelta.toInt()} for faster match"
+                                pendingDelta <= -1.0 -> if (isAr) "تعديل السعر ${pendingDelta.toInt()}" else "Fare change ${pendingDelta.toInt()}"
+                                else -> if (isAr) "سعرك الحالي المعروض" else "Current offered fare"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                pendingDelta >= 1.0 -> SignalGreen
+                                pendingDelta <= -1.0 -> SignalAmber
+                                else -> TextSecondary
+                            }
+                        )
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = if (canIncrease) EmberOrangeContainer else CoalCard.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, if (canIncrease) EmberOrange else CoalBorder.copy(alpha = 0.35f)),
+                        enabled = canIncrease,
+                        onClick = {
+                            targetFare = (targetFare + 5.0).coerceAtMost(maxAllowedFare)
+                        },
+                        modifier = Modifier
+                            .pressBounce(enabled = canIncrease, pressedScale = 0.90f)
+                            .testTag("raise_offer_5")
+                    ) {
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = if (isAr) "زيادة السعر" else "Increase fare",
+                                tint = if (canIncrease) EmberOrangeGlow else TextSecondary.copy(alpha = 0.4f)
+                            )
+                        }
                     }
                 }
             }
 
+            if (hasPendingFareChange) {
+                EmberPrimaryButton(
+                    text = if (isAr) "تأكيد السعر الجديد (${targetFare.toInt()} $currencyLabel)"
+                    else "Confirm ${targetFare.toInt()} $currencyLabel",
+                    loading = isBusy,
+                    testTag = "confirm_updated_fare_button",
+                    onClick = { onBumpFare(pendingDelta) }
+                )
+            }
+
+            // Route + Payment summary (compact when floating offers cover map)
             if (!compactBottomMode) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = CoalElevated,
+                    color = CoalElevated.copy(alpha = 0.72f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "${ride.pickupName} → ${ride.dropoffName}",
                                 style = MaterialTheme.typography.titleSmall,
@@ -1420,121 +1686,343 @@ private fun RiderBiddingContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$vehicleLabel · ${"%.1f".format(ride.distanceKm)} ${if (isAr) "كم" else "km"} · ${if (isAr) ride.paymentMethodEnum.labelAr else ride.paymentMethodEnum.labelEn}",
+                                text = "$vehicleLabel · ${"%.1f".format(ride.distanceKm)} ${if (isAr) "كم" else "km"}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = TextSecondary
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "${"%.0f".format(ride.riderOfferFare)} $currencyLabel",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = EmberOrangeGlow,
-                            fontWeight = FontWeight.Bold
-                        )
+                        PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
                     }
                 }
             }
 
-            // Two-way price negotiation row (-5 | Current Offer | +5 | +10 | Cancel)
-            val canDecrease = (ride.riderOfferFare - minAllowedFare) >= 1.0 && !isBusy
-            val downStep = -((ride.riderOfferFare - minAllowedFare).coerceAtMost(5.0))
-            val remainingHeadroom = (maxAllowedFare - ride.riderOfferFare).coerceAtLeast(0.0)
-            val canBump5 = remainingHeadroom >= 1.0 && !isBusy
-            val up5Step = remainingHeadroom.coerceAtMost(5.0)
-            val up10Step = remainingHeadroom.coerceAtMost(10.0)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Clear bottom Cancel action
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CoalElevated,
+                border = BorderStroke(1.dp, SignalRed.copy(alpha = 0.45f)),
+                enabled = !isBusy,
+                onClick = onCancel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .pressBounce(enabled = !isBusy, pressedScale = 0.97f)
+                    .testTag("cancel_open_ride")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = CoalElevated,
-                    border = BorderStroke(1.dp, if (canDecrease) CoalBorder else CoalBorder.copy(alpha = 0.4f)),
-                    enabled = canDecrease,
-                    onClick = { onBumpFare(downStep) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("lower_offer_5")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = "-5",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (canDecrease) MaterialTheme.colorScheme.onSurface else TextSecondary,
-                            fontWeight = FontWeight.Bold
+                    Text(
+                        text = if (isAr) "إلغاء الطلب" else "Cancel request",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SignalRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+
+    if (showLongSearchPrompt) {
+        LongSearchPromptDialog(
+            elapsedSeconds = elapsedSec,
+            nearbyDriverCount = nearbyDriverCount,
+            isAr = isAr,
+            onKeepSearching = {
+                showLongSearchPrompt = false
+                nextCheckInSec = elapsedSec + 60
+            },
+            onCancelRequest = {
+                showLongSearchPrompt = false
+                onCancel()
+            }
+        )
+    }
+}
+
+@Composable
+private fun LongSearchPromptDialog(
+    elapsedSeconds: Int,
+    nearbyDriverCount: Int,
+    isAr: Boolean,
+    onKeepSearching: () -> Unit,
+    onCancelRequest: () -> Unit
+) {
+    val timeText = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
+    Dialog(
+        onDismissRequest = onKeepSearching,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CoalVoid.copy(alpha = 0.55f))
+                .clickable(onClick = onKeepSearching)
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = CoalSurface,
+                border = BorderStroke(1.dp, CoalBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .clickable(enabled = false) {}
+                    .testTag("long_search_prompt_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(EmberOrangeContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccessTime,
+                            contentDescription = null,
+                            tint = EmberOrangeGlow,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = CoalElevated,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                        Text(
-                            text = if (isAr) "سعرك: ${ride.riderOfferFare.toInt()} $currencyLabel"
-                            else "Bid: ${ride.riderOfferFare.toInt()} $currencyLabel",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = EmberOrangeGlow,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Text(
+                        text = if (isAr) "لسه بتدور على رحلة؟" else "Still searching for a ride?",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = if (isAr) {
+                            "بقالك $timeText بتدور${if (nearbyDriverCount > 0) " وفيه $nearbyDriverCount كابتن متصل قريب" else ""}. ممكن تزود السعر 5 أو 10 جنيه لقبول أسرع أو تكمل بحث."
+                        } else {
+                            "You've been searching for $timeText${if (nearbyDriverCount > 0) " with $nearbyDriverCount online captain(s) nearby" else ""}. You can bump your fare slightly for faster matches or keep waiting."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    EmberPrimaryButton(
+                        text = if (isAr) "كمّل البحث" else "Keep searching",
+                        testTag = "long_search_keep_button",
+                        onClick = onKeepSearching
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CoalCard,
+                        border = BorderStroke(1.dp, SignalRed.copy(alpha = 0.45f)),
+                        onClick = onCancelRequest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .pressBounce(pressedScale = 0.97f)
+                            .testTag("long_search_cancel_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (isAr) "إلغاء الطلب" else "Cancel this request",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SignalRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
+            }
+        }
+    }
+}
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (canBump5) SignalGreenContainer else CoalElevated,
-                    border = BorderStroke(1.dp, if (canBump5) SignalGreen.copy(alpha = 0.7f) else CoalBorder),
-                    enabled = canBump5,
-                    onClick = { onBumpFare(up5Step) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("raise_offer_5")
+@Composable
+private fun QuickSearchCancelDialog(
+    hasOffers: Boolean,
+    isAr: Boolean,
+    isBusy: Boolean,
+    onConfirmCancel: (reason: String) -> Unit,
+    onKeepSearching: () -> Unit
+) {
+    val reasons = if (isAr) {
+        listOf(
+            "الكباتن بعيدة عني",
+            "السعر عالي عليّا",
+            "طلبت بالخطأ",
+            "مفيش عروض بتوصل",
+            "لقيت وسيلة تانية"
+        )
+    } else {
+        listOf(
+            "Captains are too far",
+            "Fare feels too high",
+            "Requested by mistake",
+            "No offers arriving",
+            "Found another ride"
+        )
+    }
+    var selectedReason by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    Dialog(
+        onDismissRequest = onKeepSearching,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CoalVoid.copy(alpha = 0.6f))
+                .clickable(onClick = onKeepSearching)
+                .padding(horizontal = 14.dp, vertical = 18.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = CoalSurface,
+                border = BorderStroke(1.dp, CoalBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .clickable(enabled = false) {}
+                    .testTag("quick_cancel_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = "+${up5Step.toInt().coerceAtLeast(5)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (canBump5) SignalGreen else TextSecondary,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "ليه عايز تلغي الطلب؟" else "Why do you want to cancel?",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (hasOffers) {
+                                    if (isAr) "عندك عروض كباتن متاحة دلوقتي — متأكد إنك عايز تلغي؟"
+                                    else "You already have live captain offers — sure you want to cancel?"
+                                } else {
+                                    if (isAr) "اختار سبب سريع عشان نحسّن الخدمة ليك"
+                                    else "Pick a quick reason to help us improve"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasOffers) SignalAmber else TextSecondary
+                            )
+                        }
+                        IconButton(onClick = onKeepSearching) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = if (isAr) "إغلاق" else "Close",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+
+                    reasons.forEach { reason ->
+                        val active = selectedReason == reason
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) SignalRedContainer else CoalCard,
+                            border = BorderStroke(1.dp, if (active) SignalRed else CoalBorder),
+                            onClick = { selectedReason = reason },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .pressBounce(pressedScale = 0.98f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = reason,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (active) SignalRed else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = SignalRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(180) },
+                        singleLine = true,
+                        label = { Text(if (isAr) "سبب تاني (اختياري)" else "Other reason (optional)") },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmberOrange,
+                            unfocusedBorderColor = CoalBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = CoalElevated,
+                            border = BorderStroke(1.dp, CoalBorder),
+                            onClick = onKeepSearching,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .pressBounce(pressedScale = 0.96f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (isAr) "كمّل البحث" else "Keep searching",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        val chosenReason = when {
+                            note.trim().isNotBlank() -> note.trim()
+                            selectedReason.isNotBlank() -> selectedReason
+                            else -> if (isAr) "تخطى السبب أثناء البحث" else "Cancelled during search"
+                        }
+                        EmberPrimaryButton(
+                            text = if (selectedReason.isNotBlank() || note.isNotBlank()) {
+                                if (isAr) "تأكيد الإلغاء" else "Cancel ride"
+                            } else {
+                                if (isAr) "تخطي وإلغاء" else "Skip & cancel"
+                            },
+                            loading = isBusy,
+                            containerColor = SignalRed,
+                            contentColor = Color.White,
+                            testTag = "quick_cancel_confirm_button",
+                            modifier = Modifier.weight(1.1f),
+                            onClick = { onConfirmCancel(chosenReason) }
                         )
                     }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (canBump5) SignalGreenContainer else CoalElevated,
-                    border = BorderStroke(1.dp, if (canBump5) SignalGreen.copy(alpha = 0.7f) else CoalBorder),
-                    enabled = canBump5,
-                    onClick = { onBumpFare(up10Step) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("raise_offer_10")
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = "+${up10Step.toInt().coerceAtLeast(10)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (canBump5) SignalGreen else TextSecondary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                TextButton(
-                    onClick = onCancel,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_open_ride")
-                ) {
-                    Text(if (isAr) "إلغاء" else "Cancel", color = SignalRed, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
@@ -1551,17 +2039,19 @@ private fun DriverOfferCard(
     onDecline: () -> Unit
 ) {
     val isAr = LocalAppLanguage.current.isRtl
+    val motionConfig = LocalMotionConfig.current
     val matchesBudget = offer.offerPrice <= riderBudget + 0.01
 
-    // Live 30s countdown progress bar matching inDrive offer card
+    // Live countdown progress bar draining cleanly across the Accept button
     var nowMillis by remember(offer.id, offer.expiresAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(offer.id, offer.expiresAtMillis) {
+    LaunchedEffect(offer.id, offer.expiresAtMillis, motionConfig.isSimplified) {
         if (offer.expiresAtMillis > 0L) {
+            val stepMs = if (motionConfig.isSimplified) 1000L else 120L
             while (true) {
                 val cur = System.currentTimeMillis()
                 nowMillis = cur
                 if (cur >= offer.expiresAtMillis) break
-                delay(150L)
+                delay(stepMs)
             }
         }
     }
@@ -1572,83 +2062,120 @@ private fun DriverOfferCard(
     val isExpired = hasExpiry && remainingMs <= 0L
 
     val vehicleLabel = if (isAr) offer.vehicleTypeEnum.labelAr else offer.vehicleTypeEnum.labelEn
+    val acceptFillColor = if (matchesBudget) SignalGreen else EmberOrange
+    val acceptTrackColor = if (matchesBudget) SignalGreen.copy(alpha = 0.28f) else EmberOrange.copy(alpha = 0.28f)
+    val acceptTextColor = if (matchesBudget) Color(0xFF0A240E) else Color.White
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = CoalCard.copy(alpha = if (isExpired) 0.55f else 1f),
+        shape = RoundedCornerShape(22.dp),
+        color = CoalCard.copy(alpha = if (isExpired) 0.56f else 0.98f),
         border = BorderStroke(
             width = if (matchesBudget && !isExpired) 1.5.dp else 1.dp,
             color = when {
                 isExpired -> CoalBorder
-                matchesBudget -> SignalGreen.copy(alpha = 0.7f)
-                else -> CoalBorder
+                matchesBudget -> SignalGreen.copy(alpha = 0.72f)
+                else -> EmberOrange.copy(alpha = 0.45f)
             }
         ),
+        shadowElevation = motionConfig.elevation(8.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("offer_card_${offer.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Top badges: Vehicle type + match tag
+            // Top prominent price + ETA + Match badge (Cargo's clean hierarchy)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = EmberOrangeContainer
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "${"%.0f".format(offer.offerPrice)} $currencyLabel",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (offer.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
-                            contentDescription = vehicleLabel,
-                            tint = EmberOrangeGlow,
-                            modifier = Modifier.size(14.dp)
+                        StatusPill(
+                            text = when {
+                                isExpired -> if (isAr) "انتهت المدة" else "Expired"
+                                offer.offerPrice < riderBudget - 0.5 ->
+                                    if (isAr) "أوفر بـ ${(riderBudget - offer.offerPrice).toInt()} $currencyLabel"
+                                    else "Saves ${(riderBudget - offer.offerPrice).toInt()} $currencyLabel"
+                                matchesBudget -> if (isAr) "نفس سعرك" else "Your fare"
+                                else -> if (isAr) "+${(offer.offerPrice - riderBudget).toInt()} $currencyLabel"
+                                else "+${(offer.offerPrice - riderBudget).toInt()} $currencyLabel"
+                            },
+                            containerColor = when {
+                                isExpired -> CoalElevated
+                                matchesBudget -> SignalGreenContainer
+                                else -> SignalAmberContainer
+                            },
+                            contentColor = when {
+                                isExpired -> MaterialTheme.colorScheme.onSurfaceVariant
+                                matchesBudget -> SignalGreen
+                                else -> SignalAmber
+                            }
                         )
-                        Text(
-                            text = vehicleLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmberOrangeGlow,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = EmberOrangeContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (offer.vehicleTypeEnum == VehicleType.MOTORCYCLE) Icons.Rounded.TwoWheeler else Icons.Rounded.DirectionsCar,
+                                    contentDescription = vehicleLabel,
+                                    tint = EmberOrangeGlow,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = vehicleLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmberOrangeGlow,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
-                StatusPill(
-                    text = when {
-                        isExpired -> if (isAr) "انتهت المدة" else "Expired"
-                        offer.offerPrice < riderBudget - 0.5 ->
-                            if (isAr) "أوفر بـ ${(riderBudget - offer.offerPrice).toInt()} $currencyLabel"
-                            else "Saves ${(riderBudget - offer.offerPrice).toInt()} $currencyLabel"
-                        matchesBudget -> if (isAr) "على سعرك" else "Matches Your Bid"
-                        else -> if (isAr) "+${(offer.offerPrice - riderBudget).toInt()} $currencyLabel" else "+${(offer.offerPrice - riderBudget).toInt()} $currencyLabel"
-                    },
-                    containerColor = when {
-                        isExpired -> CoalElevated
-                        matchesBudget -> SignalGreenContainer
-                        else -> SignalAmberContainer
-                    },
-                    contentColor = when {
-                        isExpired -> MaterialTheme.colorScheme.onSurfaceVariant
-                        matchesBudget -> SignalGreen
-                        else -> SignalAmber
-                    }
-                )
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = if (isAr) "${offer.etaMinutes} د" else "${offer.etaMinutes} min",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "${"%.1f".format(offer.distanceToPickupKm)} ${if (isAr) "كم" else "km"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
             }
 
-            // Middle row: Captain avatar + Name/Rating/Rides/Car + Right ETA/km
+            // Middle row: Captain avatar + Name/Rating/Trips/Car + Optional car photo thumb
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AvatarBadge(name = offer.driverName, photoUrl = offer.driverPhotoUrl, size = 48.dp, accentRing = matchesBudget && !isExpired)
+                AvatarBadge(
+                    name = offer.driverName,
+                    photoUrl = offer.driverPhotoUrl,
+                    size = 46.dp,
+                    accentRing = matchesBudget && !isExpired
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
                             text = offer.driverName,
                             style = MaterialTheme.typography.titleMedium,
@@ -1663,7 +2190,7 @@ private fun DriverOfferCard(
                             text = buildString {
                                 append("%.2f".format(offer.driverRating))
                                 if (offer.driverTripsCount > 0L) {
-                                    append(if (isAr) " (${offer.driverTripsCount})" else " (${offer.driverTripsCount} rides)")
+                                    append(if (isAr) " (${offer.driverTripsCount})" else " (${offer.driverTripsCount})")
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -1690,43 +2217,18 @@ private fun DriverOfferCard(
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = if (isAr) "${offer.etaMinutes} د" else "${offer.etaMinutes} min.",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${"%.1f".format(offer.distanceToPickupKm)} ${if (isAr) "كم" else "km"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (offer.vehiclePhotoData.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    VehiclePhotoThumb(
+                        vehiclePhotoData = offer.vehiclePhotoData,
+                        vehicleType = offer.vehicleTypeEnum,
+                        width = 76.dp,
+                        height = 48.dp
                     )
                 }
             }
 
-            // Price row + Vehicle Photo thumbnail (if uploaded)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "$currencyLabel ${"%.0f".format(offer.offerPrice)}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                VehiclePhotoThumb(
-                    vehiclePhotoData = offer.vehiclePhotoData,
-                    vehicleType = offer.vehicleTypeEnum,
-                    width = 88.dp,
-                    height = 54.dp
-                )
-            }
-
-            // Action Buttons: Decline | Accept with shrinking 30s countdown fill bar
+            // Action Buttons: Decline | Accept with smooth horizontal countdown fill bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1739,8 +2241,9 @@ private fun DriverOfferCard(
                     enabled = !isBusy,
                     onClick = onDecline,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.9f)
                         .height(48.dp)
+                        .pressBounce(enabled = !isBusy, pressedScale = 0.95f)
                         .testTag("decline_offer_${offer.id}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1755,10 +2258,11 @@ private fun DriverOfferCard(
 
                 Box(
                     modifier = Modifier
-                        .weight(1.25f)
+                        .weight(1.3f)
                         .height(48.dp)
+                        .pressBounce(enabled = !isBusy && !isExpired, pressedScale = 0.96f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (isExpired) CoalElevated else SignalGreen.copy(alpha = 0.35f))
+                        .background(if (isExpired) CoalElevated else acceptTrackColor)
                         .clickable(enabled = !isBusy && !isExpired, onClick = onAccept)
                         .testTag("accept_offer_${offer.id}")
                 ) {
@@ -1767,7 +2271,7 @@ private fun DriverOfferCard(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progress)
-                                .background(SignalGreen)
+                                .background(acceptFillColor)
                                 .align(Alignment.CenterStart)
                         )
                     }
@@ -1782,7 +2286,7 @@ private fun DriverOfferCard(
                                 else -> if (isAr) "قبول" else "Accept"
                             },
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (isExpired) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF0A240E),
+                            color = if (isExpired) MaterialTheme.colorScheme.onSurfaceVariant else acceptTextColor,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }

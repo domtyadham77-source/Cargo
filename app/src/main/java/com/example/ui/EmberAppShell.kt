@@ -267,6 +267,7 @@ fun EmberAppShell(
     val nearestPickupEtaByVehicle by viewModel.nearestPickupEtaByVehicle.collectAsStateWithLifecycle()
     var openPickupTrigger by remember { mutableIntStateOf(0) }
     var openDropoffTrigger by remember { mutableIntStateOf(0) }
+    var openCancelTrigger by remember { mutableIntStateOf(0) }
     val visibleTabs = remember(viewModel.isAdmin) {
         if (viewModel.isAdmin) AppTab.entries else AppTab.entries.filter { it != AppTab.ADMIN }
     }
@@ -1066,20 +1067,6 @@ fun EmberAppShell(
                                         }
                                     }
                                 }
-
-                                // Stacked inDrive Driver Offer Cards directly over the map on phones
-                                if (hasFloatingOffers) {
-                                    RiderFloatingOffersStack(
-                                        offers = activeOffers,
-                                        currencyLabel = pricingConfig.currencyLabel,
-                                        riderBudget = activeRiderRide!!.riderOfferFare,
-                                        offerSort = offerSort,
-                                        isBusy = isBusy,
-                                        onSelectSort = viewModel::setOfferSort,
-                                        onAcceptOffer = viewModel::acceptOffer,
-                                        onDeclineOffer = viewModel::declineOffer
-                                    )
-                                }
                             }
                         }
 
@@ -1099,9 +1086,10 @@ fun EmberAppShell(
                                     routePoints = mainRoutePoints,
                                     alternativeRoutePoints = if (alternativeRoutePoints.size >= 2) listOf(alternativeRoutePoints) else emptyList(),
                                     approachRoutePoints = approachRoutePoints,
-                                    nearbyDrivers = if (role == UserRole.RIDER && activeRiderRide == null) nearbyDrivers else emptyList(),
+                                    nearbyDrivers = if (role == UserRole.RIDER && (activeRiderRide == null || activeRiderRide?.statusEnum == RideStatus.OPEN)) nearbyDrivers else emptyList(),
                                     radarRides = if (role == UserRole.DRIVER && driverOnline && activeDriverRide == null) openRadarRides else emptyList(),
                                     showGeohashGrid = role == UserRole.DRIVER && driverOnline,
+                                    isSearchingDrivers = role == UserRole.RIDER && activeRiderRide?.statusEnum == RideStatus.OPEN,
                                     userLocation = currentLocation,
                                     useDarkTiles = useDarkMapTiles,
                                     pickTarget = mapPickTarget,
@@ -1392,8 +1380,10 @@ fun EmberAppShell(
                                     nearestMotoEtaMin = nearestPickupEtaByVehicle.second,
                                     openPickupTrigger = openPickupTrigger,
                                     openDropoffTrigger = openDropoffTrigger,
+                                    openCancelTrigger = openCancelTrigger,
                                     onConsumePickupTrigger = { openPickupTrigger = 0 },
                                     onConsumeDropoffTrigger = { openDropoffTrigger = 0 },
+                                    onConsumeCancelTrigger = { openCancelTrigger = 0 },
                                     onRequestRide = {
                                         val grantedNow = hasLocationPermission ||
                                             ContextCompat.checkSelfPermission(
@@ -1715,8 +1705,8 @@ fun EmberAppShell(
                                     isMapHeld = held
                                 }
 
-                                // Layer 1: Compact Route Summary Card + Floating Offers right below top bar
-                                if (showRouteCard) {
+                                // Layer 1: Compact Route Summary Card right below top bar (hidden when focused offers overlay is open)
+                                if (showRouteCard && !hasFloatingOffers) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1737,6 +1727,56 @@ fun EmberAppShell(
                                     ) {
                                         Spacer(Modifier.height(with(density) { topRowHeightPx.toDp() } + 4.dp))
                                         topRouteAndOffersBlock()
+                                    }
+                                }
+
+                                // Layer 1.5: Focused darkened scrim + stacked live captain offer cards above the compact bottom sheet
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = hasFloatingOffers,
+                                    enter = motionConfig.overlayEnter(),
+                                    exit = motionConfig.overlayExit(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(1.5f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(CoalVoid.copy(alpha = 0.60f))
+                                            .pointerInput(Unit) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            }
+                                            .windowInsetsPadding(
+                                                WindowInsets.safeDrawing.only(
+                                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                                )
+                                            )
+                                            .padding(
+                                                start = 12.dp,
+                                                end = 12.dp,
+                                                top = 8.dp,
+                                                bottom = settledSheetHeightDp + 6.dp
+                                            )
+                                    ) {
+                                        val openRide = activeRiderRide
+                                        if (openRide != null && activeOffers.isNotEmpty()) {
+                                            RiderFloatingOffersStack(
+                                                offers = activeOffers,
+                                                currencyLabel = pricingConfig.currencyLabel,
+                                                riderBudget = openRide.riderOfferFare,
+                                                offerSort = offerSort,
+                                                isBusy = isBusy,
+                                                onSelectSort = viewModel::setOfferSort,
+                                                onAcceptOffer = viewModel::acceptOffer,
+                                                onDeclineOffer = viewModel::declineOffer,
+                                                onCancelRequest = { openCancelTrigger++ }
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1937,20 +1977,22 @@ fun EmberAppShell(
                                     }
                                 }
 
-                                // Layer 3: Pinned Top Header Bar (stays clean at the very top edge even when sheet is fully expanded)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .align(Alignment.TopCenter)
-                                        .zIndex(3f)
-                                        .windowInsetsPadding(
-                                            WindowInsets.safeDrawing.only(
-                                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                // Layer 3: Pinned Top Header Bar (stays clean at the very top edge; yields to focused offers header)
+                                if (!hasFloatingOffers) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .align(Alignment.TopCenter)
+                                            .zIndex(3f)
+                                            .windowInsetsPadding(
+                                                WindowInsets.safeDrawing.only(
+                                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                                )
                                             )
-                                        )
-                                        .padding(horizontal = 10.dp, vertical = 2.dp)
-                                ) {
-                                    topHeaderRow(Modifier.onSizeChanged { topRowHeightPx = it.height })
+                                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                                    ) {
+                                        topHeaderRow(Modifier.onSizeChanged { topRowHeightPx = it.height })
+                                    }
                                 }
                             }
                         }

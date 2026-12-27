@@ -71,7 +71,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.strings
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CargoSplashOverlay
-import com.example.ui.theme.EmberGoTheme
+import com.example.ui.theme.CargoTheme
 import com.example.ui.theme.AppIconSwitcher
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.LocalMotionConfig
@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(launchTheme.splashBgColorLong.toInt()))
         super.onCreate(savedInstanceState)
         setContent {
-            EmberGoTheme {
+            CargoTheme {
                 EmberRootContent(
                     themeCache = themeCache,
                     launchTheme = launchTheme

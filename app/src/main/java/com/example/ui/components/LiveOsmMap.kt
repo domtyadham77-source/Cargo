@@ -13,9 +13,16 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.animation.LinearInterpolator
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Place
@@ -211,6 +220,7 @@ fun LiveOsmMap(
     nearbyDrivers: List<ActiveDriver> = emptyList(),
     radarRides: List<Ride> = emptyList(),
     showGeohashGrid: Boolean = false,
+    isSearchingDrivers: Boolean = false,
     userLocation: LatLng = GeoHash.DEFAULT_CITY_CENTER,
     useDarkTiles: Boolean = true,
     pickTarget: MapPickTarget = MapPickTarget.NONE,
@@ -679,6 +689,15 @@ fun LiveOsmMap(
             update = { _ -> },
             modifier = Modifier.fillMaxSize()
         )
+
+        // Concentric expanding search pulse rings anchored directly to the pickup pin
+        if (isSearchingDrivers && pickup != null) {
+            PickupSearchPulseOverlay(
+                map = controller.map,
+                pickup = pickup,
+                simplified = motionConfig.isSimplified
+            )
+        }
 
         // Optional lightweight POI callout when user taps a landmark/ride pin in browse mode
         AnimatedVisibility(
@@ -1265,18 +1284,145 @@ private fun createFlagBadgeBitmap(context: Context): Bitmap {
     return bmp
 }
 
+@Composable
+private fun PickupSearchPulseOverlay(
+    map: MapLibreMap?,
+    pickup: LatLng,
+    simplified: Boolean
+) {
+    var centerOffset by remember { mutableStateOf<Offset?>(null) }
+
+    fun refreshProjection() {
+        val mlMap = map ?: return
+        val pt = runCatching {
+            mlMap.projection.toScreenLocation(MlLatLng(pickup.lat, pickup.lng))
+        }.getOrNull() ?: return
+        centerOffset = Offset(pt.x, pt.y)
+    }
+
+    LaunchedEffect(map, pickup) {
+        refreshProjection()
+    }
+
+    DisposableEffect(map, pickup) {
+        val mlMap = map
+        val moveListener = MapLibreMap.OnCameraMoveListener { refreshProjection() }
+        val idleListener = MapLibreMap.OnCameraIdleListener { refreshProjection() }
+        if (mlMap != null) {
+            mlMap.addOnCameraMoveListener(moveListener)
+            mlMap.addOnCameraIdleListener(idleListener)
+        }
+        onDispose {
+            if (mlMap != null) {
+                mlMap.removeOnCameraMoveListener(moveListener)
+                mlMap.removeOnCameraIdleListener(idleListener)
+            }
+        }
+    }
+
+    val center = centerOffset ?: return
+    val ringColor = EmberOrangeGlow
+    val coreFill = EmberOrange
+
+    if (simplified) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val base = 115.dp.toPx()
+            drawCircle(
+                color = ringColor.copy(alpha = 0.08f),
+                radius = base,
+                center = center
+            )
+            drawCircle(
+                color = ringColor.copy(alpha = 0.34f),
+                radius = base,
+                center = center,
+                style = Stroke(width = 2.dp.toPx())
+            )
+            drawCircle(
+                color = coreFill.copy(alpha = 0.14f),
+                radius = base * 0.56f,
+                center = center
+            )
+            drawCircle(
+                color = ringColor.copy(alpha = 0.48f),
+                radius = base * 0.56f,
+                center = center,
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+        }
+    } else {
+        val transition = rememberInfiniteTransition(label = "cargo_search_pulse")
+        val phase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "cargo_search_phase"
+        )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val maxRadius = 158.dp.toPx()
+            val minRadius = 22.dp.toPx()
+            val strokePx = 2.dp.toPx()
+            // Three staggered expanding rings computed strictly inside onDraw (zero recomposition per frame)
+            for (i in 0 until 3) {
+                val p = (phase + i / 3f) % 1f
+                val eased = 1f - (1f - p) * (1f - p)
+                val radius = minRadius + (maxRadius - minRadius) * eased
+                val alpha = (1f - p).coerceIn(0f, 1f)
+                drawCircle(
+                    color = coreFill.copy(alpha = alpha * 0.14f),
+                    radius = radius,
+                    center = center
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = alpha * 0.58f),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = strokePx * (0.75f + 0.5f * (1f - p)))
+                )
+            }
+            // Crisp glowing anchor halo directly under the pickup badge
+            drawCircle(
+                color = coreFill.copy(alpha = 0.24f),
+                radius = 24.dp.toPx(),
+                center = center
+            )
+        }
+    }
+}
+
 private fun createCarBitmap(context: Context, color: Int): Bitmap {
-    val w = dpToPx(context, 22)
-    val h = dpToPx(context, 32)
+    val w = dpToPx(context, 24)
+    val h = dpToPx(context, 38)
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // Soft ground shadow
     paint.color = 0x55000000
-    canvas.drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), w * 0.35f, w * 0.35f, paint)
-    paint.color = android.graphics.Color.WHITE
-    canvas.drawRoundRect(RectF(w * 0.16f, h * 0.14f, w * 0.84f, h * 0.86f), w * 0.28f, w * 0.28f, paint)
+    canvas.drawRoundRect(RectF(w * 0.08f, h * 0.06f, w * 0.92f, h * 0.96f), w * 0.36f, w * 0.36f, paint)
+    // Outer chassis body (clean ivory/bone top-down silhouette)
+    paint.color = 0xFFECE8E1.toInt()
+    canvas.drawRoundRect(RectF(w * 0.14f, h * 0.08f, w * 0.86f, h * 0.90f), w * 0.34f, w * 0.24f, paint)
+    // Subtle dark body trim border
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = dpToPx(context, 1).toFloat().coerceAtLeast(1f)
+    paint.color = 0xFF23252B.toInt()
+    canvas.drawRoundRect(RectF(w * 0.14f, h * 0.08f, w * 0.86f, h * 0.90f), w * 0.34f, w * 0.24f, paint)
+    paint.style = Paint.Style.FILL
+    // Dark tinted front windshield
+    paint.color = 0xFF17181B.toInt()
+    canvas.drawRoundRect(RectF(w * 0.23f, h * 0.22f, w * 0.77f, h * 0.38f), w * 0.16f, w * 0.12f, paint)
+    // Rear glass
+    canvas.drawRoundRect(RectF(w * 0.26f, h * 0.67f, w * 0.74f, h * 0.78f), w * 0.14f, w * 0.10f, paint)
+    // Accent roof cabin tinted with captain status color
     paint.color = color
-    canvas.drawRoundRect(RectF(w * 0.24f, h * 0.20f, w * 0.76f, h * 0.80f), w * 0.22f, w * 0.22f, paint)
+    canvas.drawRoundRect(RectF(w * 0.25f, h * 0.39f, w * 0.75f, h * 0.65f), w * 0.14f, w * 0.10f, paint)
+    // Subtle front headlights
+    paint.color = 0xFFFFE7A0.toInt()
+    canvas.drawRoundRect(RectF(w * 0.21f, h * 0.10f, w * 0.36f, h * 0.15f), w * 0.06f, w * 0.06f, paint)
+    canvas.drawRoundRect(RectF(w * 0.64f, h * 0.10f, w * 0.79f, h * 0.15f), w * 0.06f, w * 0.06f, paint)
     return bmp
 }
 

@@ -48,7 +48,7 @@ val EmberShapes = Shapes(
 )
 
 @Composable
-fun EmberGoTheme(content: @Composable () -> Unit) {
+fun CargoTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = EmberCoalColorScheme,
         typography = EmberTypography,
