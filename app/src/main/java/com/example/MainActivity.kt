@@ -72,6 +72,7 @@ import com.example.ui.i18n.strings
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CargoSplashOverlay
 import com.example.ui.theme.EmberGoTheme
+import com.example.ui.theme.AppIconSwitcher
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
@@ -84,12 +85,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private lateinit var themeCache: ThemeCache
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        val themeCache = ThemeCache(applicationContext)
+        themeCache = ThemeCache(applicationContext)
         val launchTheme = themeCache.readCachedTheme()
         window.setBackgroundDrawable(ColorDrawable(launchTheme.splashBgColorLong.toInt()))
         super.onCreate(savedInstanceState)
@@ -100,6 +103,13 @@ class MainActivity : ComponentActivity() {
                     launchTheme = launchTheme
                 )
             }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::themeCache.isInitialized) {
+            AppIconSwitcher.applyThemeIcon(applicationContext, themeCache.readCachedTheme())
         }
     }
 }
