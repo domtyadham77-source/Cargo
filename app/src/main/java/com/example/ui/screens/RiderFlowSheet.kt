@@ -149,6 +149,7 @@ import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.CargoHapticType
 import com.example.ui.theme.pressBounce
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -2243,7 +2244,7 @@ private fun DriverOfferCard(
                     modifier = Modifier
                         .weight(0.9f)
                         .height(48.dp)
-                        .pressBounce(enabled = !isBusy, pressedScale = 0.95f)
+                        .pressBounce(enabled = !isBusy, pressedScale = 0.95f, haptic = CargoHapticType.WARNING)
                         .testTag("decline_offer_${offer.id}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -2260,7 +2261,7 @@ private fun DriverOfferCard(
                     modifier = Modifier
                         .weight(1.3f)
                         .height(48.dp)
-                        .pressBounce(enabled = !isBusy && !isExpired, pressedScale = 0.96f)
+                        .pressBounce(enabled = !isBusy && !isExpired, pressedScale = 0.96f, haptic = CargoHapticType.SUCCESS)
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isExpired) CoalElevated else acceptTrackColor)
                         .clickable(enabled = !isBusy && !isExpired, onClick = onAccept)

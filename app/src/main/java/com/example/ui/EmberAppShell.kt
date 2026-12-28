@@ -180,6 +180,7 @@ import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.pressBounce
+import com.example.ui.theme.rememberCargoHaptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -204,6 +205,7 @@ fun EmberAppShell(
     val appLanguage = LocalAppLanguage.current
     val strings = LocalAppStrings.current
     val motionConfig = LocalMotionConfig.current
+    val haptics = rememberCargoHaptics()
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val role by viewModel.role.collectAsStateWithLifecycle()
@@ -685,7 +687,10 @@ fun EmberAppShell(
                             val selected = selectedTab == tab
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
+                                onClick = {
+                                    if (!selected) haptics.selection()
+                                    viewModel.selectTab(tab)
+                                },
                                 icon = {
                                     val iconScale by animateFloatAsState(
                                         targetValue = if (selected && !motionConfig.isSimplified) 1.12f else 1f,
@@ -744,7 +749,10 @@ fun EmberAppShell(
                                 val selected = selectedTab == tab
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
+                                    onClick = {
+                                        if (!selected) haptics.selection()
+                                        viewModel.selectTab(tab)
+                                    },
                                     icon = {
                                         val iconScale by animateFloatAsState(
                                             targetValue = if (selected && !motionConfig.isSimplified) 1.12f else 1f,
@@ -2190,12 +2198,19 @@ fun EmberAppShell(
                 alertText.contains("updated", ignoreCase = true) || alertText.contains("accepted", ignoreCase = true) ||
                 alertText.contains("sent", ignoreCase = true)
             )
+        LaunchedEffect(topAlertTick) {
+            if (topAlertTick > 0 && alertText != null) {
+                when {
+                    isErrorAlert -> haptics.reject()
+                    isSuccessAlert -> haptics.success()
+                    else -> haptics.tap()
+                }
+            }
+        }
         AnimatedVisibility(
             visible = alertText != null,
-            enter = if (motionConfig.isSimplified) fadeIn(tween(0))
-            else slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(180)),
-            exit = if (motionConfig.isSimplified) fadeOut(tween(0))
-            else slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(130)),
+            enter = motionConfig.toastEnter(),
+            exit = motionConfig.toastExit(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(

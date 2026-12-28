@@ -506,31 +506,55 @@ class EmberViewModel(
         CaptainEarningsCalculator.compute(rides, maxOf(System.currentTimeMillis(), dayEpoch))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), CaptainEarningsStats())
 
+    private val _optimisticRiderFareOverride = MutableStateFlow<Pair<String, Double>?>(null)
+    private val _optimisticRiderComingIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _optimisticDriverStatusOverride = MutableStateFlow<Pair<String, RideStatus>?>(null)
+    private val _optimisticDeclinedOfferIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _optimisticChatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+
     val activeRiderRide: StateFlow<Ride?> = combine(
         riderRidesState,
-        _dismissedCompletedRideId
-    ) { state, dismissedId ->
+        _dismissedCompletedRideId,
+        _optimisticRiderFareOverride,
+        _optimisticRiderComingIds
+    ) { state, dismissedId, fareOverride, comingIds ->
         val rides = (state as? UiState.Success)?.data.orEmpty()
-        rides.firstOrNull { it.statusEnum.isActiveForRider }
+        val base = rides.firstOrNull { it.statusEnum.isActiveForRider }
             ?: rides.firstOrNull {
                 it.statusEnum == RideStatus.COMPLETED &&
                     !it.riderRated &&
                     it.riderRatingGiven == null &&
                     it.id != dismissedId
             }
+        base?.let { ride ->
+            var next = ride
+            if (fareOverride != null && fareOverride.first == ride.id && ride.statusEnum == RideStatus.OPEN) {
+                next = next.copy(riderOfferFare = fareOverride.second)
+            }
+            if (ride.id in comingIds && ride.statusEnum == RideStatus.ARRIVED) {
+                next = next.copy(riderIsComing = true)
+            }
+            next
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val activeDriverRide: StateFlow<Ride?> = combine(
         driverRidesState,
-        _dismissedDriverCompletedRideId
-    ) { state, dismissedId ->
+        _dismissedDriverCompletedRideId,
+        _optimisticDriverStatusOverride
+    ) { state, dismissedId, statusOverride ->
         val rides = (state as? UiState.Success)?.data.orEmpty()
-        rides.firstOrNull { it.statusEnum.isActiveForDriver }
+        val base = rides.firstOrNull { it.statusEnum.isActiveForDriver }
             ?: rides.firstOrNull {
                 it.statusEnum == RideStatus.COMPLETED &&
                     !it.driverRated &&
                     it.id != dismissedId
             }
+        base?.let { ride ->
+            if (statusOverride != null && statusOverride.first == ride.id) {
+                ride.copy(status = statusOverride.second.name)
+            } else ride
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val activeRideForChat: StateFlow<Ride?> = combine(
@@ -650,6 +674,9 @@ class EmberViewModel(
                 emit(emptyList())
             }
         }
+        .combine(_optimisticDeclinedOfferIds) { offers, declinedIds ->
+            if (declinedIds.isEmpty()) offers else offers.filter { it.id !in declinedIds }
+        }
         .combine(_offerSort) { offers, sortMode ->
             val pending = offers.filter { it.statusEnum == OfferStatus.PENDING }
             when (sortMode) {
@@ -681,6 +708,17 @@ class EmberViewModel(
             val fsError = unwrapFirestoreError(error)
             if (fsError == null && error is CancellationException) throw error
             emit(emptyList())
+        }
+    }.combine(_optimisticChatMessages) { remote, pending ->
+        if (pending.isEmpty()) remote
+        else {
+            val activeRideId = remote.firstOrNull()?.rideId ?: activeRideForChat.value?.id
+            val unmatched = pending.filter { p ->
+                p.rideId == activeRideId && remote.none { r ->
+                    r.senderId == p.senderId && r.text == p.text
+                }
+            }
+            if (unmatched.isEmpty()) remote else remote + unmatched
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -1653,24 +1691,31 @@ class EmberViewModel(
             )
             return
         }
+        _optimisticRiderFareOverride.value = ride.id to nextFare
         launchOnlineMutation {
             val res = repository.updateOpenRideFare(ride.id, nextFare)
             res.onSuccess {
+                _optimisticRiderFareOverride.value = null
                 _events.tryEmit(
                     if (lastLanguageCode == "ar") "تم تحديث عرضك إلى ${nextFare.toInt()} ${cfg.currencyLabel}."
                     else "Offer updated to ${cfg.currencyLabel} ${nextFare.toInt()}."
                 )
             }.onFailure {
+                _optimisticRiderFareOverride.value = null
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not update fare."))
             }
         }
     }
 
     fun markRiderComing(rideId: String) {
+        _optimisticRiderComingIds.value = _optimisticRiderComingIds.value + rideId
         launchOnlineMutation {
             repository.markRiderComing(rideId)
                 .onSuccess { _events.tryEmit("Captain notified that you're on your way!") }
-                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not update status.")) }
+                .onFailure {
+                    _optimisticRiderComingIds.value = _optimisticRiderComingIds.value - rideId
+                    _events.tryEmit(friendlyFirestoreMessage(it, "Could not update status."))
+                }
         }
     }
 
@@ -1692,9 +1737,13 @@ class EmberViewModel(
 
     fun declineOffer(offer: RideOffer) {
         val ride = activeRiderRide.value ?: return
+        _optimisticDeclinedOfferIds.value = _optimisticDeclinedOfferIds.value + offer.id
         launchOnlineMutation {
             repository.declineOffer(ride.id, offer.id)
-                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it, "Could not decline offer.")) }
+                .onFailure {
+                    _optimisticDeclinedOfferIds.value = _optimisticDeclinedOfferIds.value - offer.id
+                    _events.tryEmit(friendlyFirestoreMessage(it, "Could not decline offer."))
+                }
         }
     }
 
@@ -1934,14 +1983,17 @@ class EmberViewModel(
                 else -> currentLocation.value
             }
         }
+        _optimisticDriverStatusOverride.value = ride.id to next
         launchOnlineMutation {
             val bearing = GeoHash.bearingDegrees(currentLocation.value, targetLoc)
             val res = repository.advanceRideStatus(ride.id, next, targetLoc, bearing)
             res.onSuccess {
+                _optimisticDriverStatusOverride.value = null
                 _currentLocation.value = targetLoc
                 _cameraFitTrigger.value++
                 _events.tryEmit("Trip status: ${next.label}")
             }.onFailure {
+                _optimisticDriverStatusOverride.value = null
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not update trip status."))
             }
         }
@@ -1961,22 +2013,39 @@ class EmberViewModel(
 
     fun sendChatMessage(text: String) {
         val ride = activeRideForChat.value ?: return
-        if (chatSendJob?.isActive == true) return
+        val cleanText = text.trim()
+        if (cleanText.isEmpty() || chatSendJob?.isActive == true) return
         if (!networkMonitor.isCurrentlyConnected()) {
             _events.tryEmit(offlineBlockedMessage())
             return
         }
+        val tempId = "opt_${System.currentTimeMillis()}"
+        val optimisticMsg = ChatMessage(
+            id = tempId,
+            rideId = ride.id,
+            riderId = ride.riderId,
+            driverId = ride.driverId,
+            senderId = currentUserId,
+            senderName = currentProfileOrDefault().displayName,
+            text = cleanText
+        )
+        _optimisticChatMessages.value = _optimisticChatMessages.value + optimisticMsg
         val job = viewModelScope.launch {
             try {
                 withTimeout(8_000L) {
-                    val res = repository.sendMessage(ride, currentProfileOrDefault().displayName, text)
-                    res.onFailure {
+                    val res = repository.sendMessage(ride, currentProfileOrDefault().displayName, cleanText)
+                    res.onSuccess {
+                        _optimisticChatMessages.value = _optimisticChatMessages.value.filterNot { it.id == tempId }
+                    }.onFailure {
+                        _optimisticChatMessages.value = _optimisticChatMessages.value.filterNot { it.id == tempId }
                         _events.tryEmit(friendlyFirestoreMessage(it, "Message failed to send."))
                     }
                 }
             } catch (_: TimeoutCancellationException) {
+                _optimisticChatMessages.value = _optimisticChatMessages.value.filterNot { it.id == tempId }
                 _events.tryEmit(timeoutAbortedMessage())
             } catch (ce: CancellationException) {
+                _optimisticChatMessages.value = _optimisticChatMessages.value.filterNot { it.id == tempId }
                 if (ce is OfflineAbortCancellation || !networkMonitor.isCurrentlyConnected()) {
                     _events.tryEmit(offlineAbortedMessage())
                 }

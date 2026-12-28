@@ -77,7 +77,9 @@ import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenContainer
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedContainer
+import com.example.ui.theme.CargoHapticType
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberCargoHaptics
 
 @Composable
 fun EmberPrimaryButton(
@@ -88,12 +90,17 @@ fun EmberPrimaryButton(
     loading: Boolean = false,
     containerColor: Color = EmberOrange,
     contentColor: Color = CoalVoid,
-    testTag: String? = null
+    testTag: String? = null,
+    haptic: CargoHapticType = CargoHapticType.CONFIRM
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val haptics = rememberCargoHaptics()
     val isInteractive = enabled && !loading
     Button(
-        onClick = onClick,
+        onClick = {
+            haptics.perform(haptic)
+            onClick()
+        },
         enabled = isInteractive,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
@@ -134,11 +141,16 @@ fun EmberOutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     accentColor: Color = EmberOrangeGlow,
-    testTag: String? = null
+    testTag: String? = null,
+    haptic: CargoHapticType = CargoHapticType.TAP
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val haptics = rememberCargoHaptics()
     OutlinedButton(
-        onClick = onClick,
+        onClick = {
+            haptics.perform(haptic)
+            onClick()
+        },
         enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),

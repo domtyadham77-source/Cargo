@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.CargoHapticType
+import com.example.ui.theme.rememberCargoHaptics
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -294,9 +296,13 @@ fun DriverFlowSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val toggleHaptics = rememberCargoHaptics()
                 Switch(
                     checked = isOnline,
-                    onCheckedChange = onToggleOnline,
+                    onCheckedChange = { checked ->
+                        if (checked) toggleHaptics.success() else toggleHaptics.toggle()
+                        onToggleOnline(checked)
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = MaterialTheme.colorScheme.onSurface,
                         checkedTrackColor = SignalGreen,
@@ -578,6 +584,7 @@ private fun DriverRadarRideCard(
                 containerColor = SignalGreen,
                 contentColor = Color(0xFF062511),
                 testTag = "driver_accept_${ride.id}",
+                haptic = CargoHapticType.SUCCESS,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onAcceptAtRiderFare
             )
@@ -798,6 +805,7 @@ private fun DriverActiveTripCard(
                         onClick = onCancel,
                         enabled = !isBusy,
                         accentColor = SignalRed,
+                        haptic = CargoHapticType.WARNING,
                         testTag = "driver_cancel_trip_button"
                     )
                 }

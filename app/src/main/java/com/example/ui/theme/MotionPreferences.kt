@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 
@@ -70,32 +72,60 @@ data class MotionConfig(
         spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
     }
 
+    /** Smooth spring for IntOffset slides (overlays, sheets, toasts, offer cards). */
+    fun offsetSpring(stiffness: Float = 400f, dampingRatio: Float = 0.84f): FiniteAnimationSpec<IntOffset> =
+        if (isSimplified) tween(durationMillis = 0)
+        else spring(dampingRatio = dampingRatio, stiffness = stiffness)
+
+    /** Smooth damped spring for floating cards & content size transitions. */
+    fun cardSpring(): FiniteAnimationSpec<Float> = if (isSimplified) {
+        tween(durationMillis = 0)
+    } else {
+        spring(dampingRatio = 0.82f, stiffness = 430f)
+    }
+
     /** Short crisp duration helper for fade/slide tweens. */
     fun duration(normalMs: Int): Int = if (isSimplified) 0 else normalMs
 
-    /** Smooth cross-fade + subtle vertical nudge for tab switches; instant swap when simplified. */
+    /** Smooth spring-driven cross-fade + vertical physics nudge for tab switches; instant swap when simplified. */
     fun tabTransform(): ContentTransform = if (isSimplified) {
         fadeIn(tween(0)) togetherWith fadeOut(tween(0))
     } else {
-        (fadeIn(tween(170, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(170, easing = FastOutSlowInEasing)) { height -> (height * 0.03f).toInt() }) togetherWith
-            fadeOut(tween(120, easing = FastOutSlowInEasing))
+        (fadeIn(spring(dampingRatio = 0.86f, stiffness = 460f)) +
+            slideInVertically(offsetSpring(stiffness = 440f, dampingRatio = 0.84f)) { height -> (height * 0.035f).toInt() }) togetherWith
+            fadeOut(spring(dampingRatio = 0.92f, stiffness = 560f))
     }
 
-    /** Enter transition for top-layer secondary tab overlays. */
+    /** Physics spring enter transition for top-layer secondary tab overlays. */
     fun overlayEnter() = if (isSimplified) {
         fadeIn(tween(0))
     } else {
-        fadeIn(tween(175, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(175, easing = FastOutSlowInEasing)) { height -> (height * 0.035f).toInt() }
+        fadeIn(spring(dampingRatio = 0.86f, stiffness = 440f)) +
+            slideInVertically(offsetSpring(stiffness = 410f, dampingRatio = 0.82f)) { height -> (height * 0.04f).toInt() }
     }
 
-    /** Exit transition for top-layer secondary tab overlays. */
+    /** Physics spring exit transition for top-layer secondary tab overlays. */
     fun overlayExit() = if (isSimplified) {
         fadeOut(tween(0))
     } else {
-        fadeOut(tween(130, easing = FastOutSlowInEasing)) +
-            slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { height -> (height * 0.025f).toInt() }
+        fadeOut(spring(dampingRatio = 0.92f, stiffness = 560f)) +
+            slideOutVertically(offsetSpring(stiffness = 500f, dampingRatio = 0.90f)) { height -> (height * 0.03f).toInt() }
+    }
+
+    /** Spring enter transition for floating notification toasts. */
+    fun toastEnter() = if (isSimplified) {
+        fadeIn(tween(0))
+    } else {
+        slideInVertically(offsetSpring(stiffness = 420f, dampingRatio = 0.74f)) { -it } +
+            fadeIn(spring(dampingRatio = 0.86f, stiffness = 480f))
+    }
+
+    /** Spring exit transition for floating notification toasts. */
+    fun toastExit() = if (isSimplified) {
+        fadeOut(tween(0))
+    } else {
+        slideOutVertically(offsetSpring(stiffness = 520f, dampingRatio = 0.90f)) { -it } +
+            fadeOut(spring(dampingRatio = 0.92f, stiffness = 580f))
     }
 
     /** Drops heavy blurred elevation shadows under Battery Saver to lower GPU overdraw. */
@@ -201,30 +231,42 @@ fun Modifier.pressScale(
 @Composable
 fun Modifier.pressBounce(
     enabled: Boolean = true,
-    pressedScale: Float = 0.94f
+    pressedScale: Float = 0.94f,
+    haptic: CargoHapticType = CargoHapticType.TAP
 ): Modifier {
     val motionConfig = LocalMotionConfig.current
-    if (motionConfig.isSimplified || !enabled) return this
+    val view = LocalView.current
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.62f,
-            stiffness = 620f
-        ),
+        targetValue = if (!motionConfig.isSimplified && enabled && isPressed) pressedScale else 1f,
+        animationSpec = if (motionConfig.isSimplified) {
+            tween(durationMillis = 0)
+        } else {
+            spring(
+                dampingRatio = 0.60f,
+                stiffness = 620f
+            )
+        },
         label = "pressBounceScale"
     )
     return this
-        .pointerInput(enabled) {
+        .pointerInput(enabled, haptic, view) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                isPressed = true
-                waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                if (enabled) {
+                    isPressed = true
+                }
+                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                if (enabled && up != null && haptic != CargoHapticType.NONE) {
+                    CargoHaptics.perform(view, haptic)
+                }
                 isPressed = false
             }
         }
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            if (!motionConfig.isSimplified && enabled) {
+                scaleX = scale
+                scaleY = scale
+            }
         }
 }

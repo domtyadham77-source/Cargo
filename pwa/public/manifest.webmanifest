@@ -1,0 +1,35 @@
+{
+  "id": "/",
+  "name": "Cargo — مشاوير المدينة",
+  "short_name": "Cargo",
+  "description": "توصيل ركاب مع تفاوض مباشر على السعر، تبديل بين الراكب والكابتن، تتبع لحظي، ودردشة داخل الرحلة.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#17181B",
+  "theme_color": "#FF5A1F",
+  "categories": ["travel", "navigation"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
