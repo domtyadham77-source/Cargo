@@ -67,6 +67,18 @@ test('Pricing and ETA calibration respect configured bounds', () => {
   const etaMoto = estimateMinutes(km, 'MOTORCYCLE');
   assert.ok(etaMoto <= etaCar);
   assert.ok(calibrateOsrmMinutes(km, 600, 'CAR') >= 2);
+  // 3.6 km inside Mostakbal City should be ~7 min by car even if raw OSM duration is inflated
+  assert.equal(estimateMinutes(3.6, 'CAR'), 7);
+  assert.equal(calibrateOsrmMinutes(3.0, 975, 'CAR'), 6);
+  assert.equal(calibrateOsrmMinutes(3.6, 720, 'CAR'), 7);
+  assert.equal(calibrateOsrmMinutes(10.0, 600, 'CAR'), 10);
+
+  // New Mostakbal City landmarks must be strictly inside Mostakbal City bounds
+  assert.equal(isMostakbalCity(30.16485, 31.56250), true); // A1 Future City
+  assert.equal(isMostakbalCity(30.16335, 31.56315), true); // Al-Yasmin Club
+  assert.equal(isMostakbalCity(30.16700, 31.56940), true); // Al-Yasmin Club 2
+  assert.equal(isMostakbalCity(30.16265, 31.54760), true); // Al-Yasmin Club 3
+  assert.equal(isMostakbalCity(30.16655, 31.53810), true); // University Of East Capital
 
   const carMostakbal = calculateSuggestedFare(2, 5, DEFAULT_PRICING_CONFIG, 'CAR', true);
   assert.ok(carMostakbal >= DEFAULT_PRICING_CONFIG.mostakbalMinFare);

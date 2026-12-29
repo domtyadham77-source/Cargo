@@ -433,7 +433,7 @@ export function RiderPanel({
           >
             <span className="row" style={{ gap: 8 }}>
               <Repeat size={17} />
-              <span>{isAr ? 'رحلة ذهاب وعودة' : 'Round trip'}</span>
+              <span>{isAr ? 'مشوارك ذهاب وعودة' : 'Round trip'}</span>
             </span>
             <span className="small" style={{ fontWeight: 800 }}>
               {roundTrip ? (isAr ? 'مفعّل · السعر ×2' : 'ON · Fare ×2') : isAr ? 'السعر ×2' : 'Fare ×2'}

@@ -25,11 +25,46 @@ function normalizeArabic(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670]/g, '')
-    .replace(/[أإآ]/g, 'ا')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
-    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    .replace(/[ؤئ]/g, (c) => (c === 'ؤ' ? 'و' : 'ي'))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[-_/\\.,·،()[\]:!]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const BILINGUAL_SEARCH_GROUPS: string[][] = [
+  ['الياسمين', 'ياسمين', 'yasmin', 'yasmine', 'al yasmin', 'alyasmin'],
+  ['مكتبه فكره', 'فكره', 'fikra'],
+  ['نادي', 'club', 'sport'],
+  ['بنزينه', 'محطه بنزين', 'وقود', 'gas', 'station', 'fuel', 'petrol'],
+  ['a1', 'a1 future city', 'a1 gas station', 'future city'],
+  ['المستقبل', 'مستقبل', 'mostakbal', 'mustakbal', 'future'],
+  ['جامعة', 'جامعه', 'university', 'uec'],
+  ['شرق العاصمه', 'east capital', 'eastcapital', 'uec'],
+  ['الشروق', 'شروق', 'shorouk', 'shorok'],
+  ['العبور', 'عبور', 'obour', 'obor'],
+  ['مدينتي', 'madinaty', 'madinty'],
+  ['كارفور', 'carrefour'],
+  ['بوابه', 'gate'],
+  ['مول', 'mall'],
+  ['مستشفي', 'hospital', 'medical', 'imc'],
+];
+
+function tokenMatchesHaystack(token: string, haystack: string): boolean {
+  if (haystack.includes(token)) return true;
+  for (const group of BILINGUAL_SEARCH_GROUPS) {
+    const normalizedGroup = group.map(normalizeArabic);
+    if (normalizedGroup.some((g) => g === token || g.split(' ').includes(token))) {
+      if (normalizedGroup.some((alt) => haystack.includes(alt))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function decodePolyline6(encoded: string): LatLng[] {
@@ -236,9 +271,10 @@ export async function searchPlaces(
   }
 
   const qNorm = normalizeArabic(trimmed);
+  const tokens = qNorm.split(/\s+/).filter(Boolean);
   const localMatches = SERVICE_AREA_LANDMARKS.filter((p) => {
     const haystack = normalizeArabic(`${p.name} ${p.subtitle}`);
-    return qNorm.split(/\s+/).every((token) => haystack.includes(token));
+    return tokens.every((token) => tokenMatchesHaystack(token, haystack));
   });
 
   if (localMatches.length >= 6 || trimmed.length < 3) {

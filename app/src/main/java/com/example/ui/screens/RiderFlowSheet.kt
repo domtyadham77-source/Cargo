@@ -668,78 +668,6 @@ private fun RiderPlanContent(
             }
         }
 
-        // Round Trip (ذهاب وعودة) Switch Row
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (draft.roundTrip) EmberOrangeContainer.copy(alpha = 0.52f) else CoalElevated.copy(alpha = 0.6f),
-            border = BorderStroke(
-                width = if (draft.roundTrip) 1.2.dp else 1.dp,
-                color = if (draft.roundTrip) EmberOrange.copy(alpha = 0.72f) else CoalBorder
-            ),
-            onClick = {
-                haptics.perform(CargoHapticType.TOGGLE)
-                onToggleRoundTrip(!draft.roundTrip)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .testTag("round_trip_card")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Repeat,
-                        contentDescription = null,
-                        tint = if (draft.roundTrip) EmberOrangeGlow else TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = if (isAr) "رحلة ذهاب وعودة" else "Round trip",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isAr) "تروح وترجع لنفس مكان الركوب · السعر ×2"
-                            else "Return to pickup spot · Fare ×2",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (draft.roundTrip) EmberOrangeGlow else TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Switch(
-                    checked = draft.roundTrip,
-                    onCheckedChange = {
-                        haptics.perform(CargoHapticType.TOGGLE)
-                        onToggleRoundTrip(it)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = EmberOrange,
-                        uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = CoalElevated,
-                        uncheckedBorderColor = CoalBorder
-                    ),
-                    modifier = Modifier.testTag("round_trip_switch")
-                )
-            }
-        }
-
         // Auto-accept Switch Row
         Row(
             modifier = Modifier
@@ -785,6 +713,61 @@ private fun RiderPlanContent(
                     uncheckedBorderColor = CoalBorder
                 ),
                 modifier = Modifier.testTag("auto_accept_switch")
+            )
+        }
+
+        // Round Trip (مشوارك ذهاب وعودة) Switch Row — matches Auto-accept style directly underneath
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable {
+                    haptics.perform(CargoHapticType.TOGGLE)
+                    onToggleRoundTrip(!draft.roundTrip)
+                }
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .testTag("round_trip_row"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Repeat,
+                    contentDescription = null,
+                    tint = if (draft.roundTrip) EmberOrangeGlow else TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isAr) {
+                        if (draft.roundTrip) "مشوارك ذهاب وعودة (السعر ×2)" else "مشوارك ذهاب وعودة"
+                    } else {
+                        if (draft.roundTrip) "Round trip (Fare ×2)" else "Round trip"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (draft.roundTrip) EmberOrangeGlow else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = draft.roundTrip,
+                onCheckedChange = {
+                    haptics.perform(CargoHapticType.TOGGLE)
+                    onToggleRoundTrip(it)
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = EmberOrange,
+                    uncheckedThumbColor = TextSecondary,
+                    uncheckedTrackColor = CoalElevated,
+                    uncheckedBorderColor = CoalBorder
+                ),
+                modifier = Modifier.testTag("round_trip_switch")
             )
         }
     }

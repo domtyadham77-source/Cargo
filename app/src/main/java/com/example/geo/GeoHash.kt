@@ -165,16 +165,17 @@ object GeoHash {
     }
 
     fun estimateMinutes(distanceKm: Double, vehicleType: VehicleType = VehicleType.CAR): Int {
-        // Real urban average speed in Mostakbal/Obour/Shorouk (~30 km/h car, ~36 km/h moto) + intersection overhead
-        val speedKmh = if (vehicleType == VehicleType.MOTORCYCLE) 36.0 else 30.0
-        val buffer = if (vehicleType == VehicleType.MOTORCYCLE) 1.5 else 2.5
+        // Calibrated to realistic car driving times in Mostakbal/Obour/Shorouk (~32 km/h car -> 3.6 km ≈ 7 min)
+        val speedKmh = if (vehicleType == VehicleType.MOTORCYCLE) 38.0 else 32.0
+        val buffer = 0.5
         val mins = round((distanceKm / speedKmh) * 60.0 + buffer).toInt()
         return mins.coerceIn(2, 180)
     }
 
     /**
-     * Calibrates raw free-flow OSRM duration to real Egyptian urban/suburban traffic time
-     * (accounting for speed bumps, gates, U-turns, and corridor intersections).
+     * Calibrates raw routing API duration (OSRM/Valhalla) to realistic Egyptian car/motorcycle driving time.
+     * Uncalibrated OSM residential streets in Mostakbal City report ~11 km/h, so we cap slow durations
+     * at realistic urban car speed (~32 km/h + 0.5 min) while preserving faster highway/desert-road ETAs.
      */
     fun calibrateOsrmMinutes(
         distanceKm: Double,
@@ -182,13 +183,13 @@ object GeoHash {
         vehicleType: VehicleType = VehicleType.CAR
     ): Int {
         val rawMins = osrmDurationSeconds / 60.0
-        val calibrated = if (vehicleType == VehicleType.MOTORCYCLE) {
-            (rawMins * 1.08 + 1.5).roundToInt()
-        } else {
-            (rawMins * 1.28 + 2.0).roundToInt()
-        }
-        val minPhysical = ((distanceKm / 65.0) * 60.0).roundToInt().coerceAtLeast(2)
-        return calibrated.coerceAtLeast(minPhysical).coerceIn(2, 240)
+        val isMoto = vehicleType == VehicleType.MOTORCYCLE
+        val adjustedRaw = if (isMoto) (rawMins * 0.85).roundToInt() else rawMins.roundToInt()
+        val urbanCapSpeed = if (isMoto) 38.0 else 32.0
+        val urbanMaxMins = round((distanceKm / urbanCapSpeed) * 60.0 + 0.5).toInt().coerceAtLeast(2)
+        val minSpeed = if (isMoto) 75.0 else 65.0
+        val minPhysical = ((distanceKm / minSpeed) * 60.0).roundToInt().coerceAtLeast(2)
+        return minOf(adjustedRaw, urbanMaxMins).coerceAtLeast(minPhysical).coerceIn(2, 240)
     }
 
     fun calculateSuggestedFare(

@@ -126,9 +126,8 @@ export function bearingDegrees(from: LatLng, to: LatLng): number {
 }
 
 export function estimateMinutes(distanceKm: number, vehicleType: VehicleType = 'CAR'): number {
-  const speedKmh = vehicleType === 'MOTORCYCLE' ? 36.0 : 30.0;
-  const buffer = vehicleType === 'MOTORCYCLE' ? 1.5 : 2.5;
-  const mins = Math.round((distanceKm / speedKmh) * 60.0 + buffer);
+  const speedKmh = vehicleType === 'MOTORCYCLE' ? 38.0 : 32.0;
+  const mins = Math.round((distanceKm / speedKmh) * 60.0 + 0.5);
   return Math.trunc(clamp(mins, 2, 180));
 }
 
@@ -138,12 +137,13 @@ export function calibrateOsrmMinutes(
   vehicleType: VehicleType = 'CAR',
 ): number {
   const rawMins = osrmDurationSeconds / 60.0;
-  const calibrated =
-    vehicleType === 'MOTORCYCLE'
-      ? Math.round(rawMins * 1.08 + 1.5)
-      : Math.round(rawMins * 1.28 + 2.0);
-  const minPhysical = Math.max(2, Math.round((distanceKm / 65.0) * 60.0));
-  return Math.trunc(clamp(Math.max(calibrated, minPhysical), 2, 240));
+  const isMoto = vehicleType === 'MOTORCYCLE';
+  const adjustedRaw = isMoto ? Math.round(rawMins * 0.85) : Math.round(rawMins);
+  const urbanCapSpeed = isMoto ? 38.0 : 32.0;
+  const urbanMaxMins = Math.max(2, Math.round((distanceKm / urbanCapSpeed) * 60.0 + 0.5));
+  const minSpeed = isMoto ? 75.0 : 65.0;
+  const minPhysical = Math.max(2, Math.round((distanceKm / minSpeed) * 60.0));
+  return Math.trunc(clamp(Math.max(Math.min(adjustedRaw, urbanMaxMins), minPhysical), 2, 240));
 }
 
 export function calculateSuggestedFare(
