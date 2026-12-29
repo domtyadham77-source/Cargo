@@ -1,20 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   MapPin,
   MessageSquare,
   Power,
   Radar,
+  Repeat,
   Send,
   X,
 } from 'lucide-react';
-import { haversineKm } from '../geo/geoHash.ts';
+import { encodeGeoHash, haversineKm } from '../geo/geoHash.ts';
 import { paymentLabel, statusLabel, type AppLang } from '../i18n/strings.ts';
 import {
   acceptRideAtRiderFare,
   advanceDriverTrip,
   cancelRide,
   observeOpenRadarRides,
+  startReturnLeg,
   submitDriverOffer,
   updateDriverPresence,
 } from '../services/repository.ts';
@@ -55,47 +57,81 @@ export function DriverPanel({
     rideId: string;
     status: Ride['status'];
   } | null>(null);
+  const [optimisticReturnRideId, setOptimisticReturnRideId] = useState<string | null>(null);
 
-  const displayedRide =
-    activeRide && optimisticStatus && optimisticStatus.rideId === activeRide.id
-      ? { ...activeRide, status: optimisticStatus.status }
-      : activeRide;
+  const displayedRide: Ride | null = activeRide
+    ? {
+        ...activeRide,
+        status:
+          optimisticStatus && optimisticStatus.rideId === activeRide.id
+            ? optimisticStatus.status
+            : activeRide.status,
+        tripLeg:
+          optimisticReturnRideId === activeRide.id && activeRide.roundTrip
+            ? 'RETURN'
+            : activeRide.tripLeg,
+      }
+    : null;
 
-  // Publish presence beacon while online
+  const lastPresenceRef = useRef<{ lat: number; lng: number; ms: number } | null>(null);
+  const profileRef = useRef(profile);
+  const locRef = useRef(currentLocation);
+  profileRef.current = profile;
+  locRef.current = currentLocation;
+
+  const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible');
   useEffect(() => {
-    if (!online) return;
+    const onVis = () => setIsVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  // Publish presence beacon while online (adaptive 25m move or 45s heartbeat, matches Android GpsPublishPolicy)
+  useEffect(() => {
+    if (!online) {
+      lastPresenceRef.current = null;
+      return;
+    }
     let active = true;
-    const publish = () => {
-      if (!active) return;
+    const maybePublish = (force = false) => {
+      if (!active || document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      const loc = locRef.current;
+      const prev = lastPresenceRef.current;
+      const elapsed = prev ? now - prev.ms : Number.MAX_SAFE_INTEGER;
+      const movedKm = prev ? haversineKm(prev, loc) : 999;
+      if (!force && !(movedKm >= 0.025 && elapsed >= 4_500) && elapsed < 45_000) return;
+      lastPresenceRef.current = { lat: loc.lat, lng: loc.lng, ms: now };
       void updateDriverPresence({
-        profile,
+        profile: profileRef.current,
         online: true,
-        lat: currentLocation.lat,
-        lng: currentLocation.lng,
+        lat: loc.lat,
+        lng: loc.lng,
         bearing: 0,
       }).catch(() => {});
     };
-    publish();
-    const id = window.setInterval(publish, 15_000);
+    maybePublish(true);
+    const id = window.setInterval(() => maybePublish(false), 15_000);
     return () => {
       active = false;
       window.clearInterval(id);
     };
-  }, [online, currentLocation.lat, currentLocation.lng, profile]);
+  }, [online, currentLocation.lat, currentLocation.lng]);
 
-  // Listen to open nearby rides inside 7-hex ring-1 cluster
+  // Listen to open nearby rides inside 7-hex ring-1 cluster (keyed by geohash cell to avoid GPS re-subscribes)
+  const radarGeohash = encodeGeoHash(currentLocation.lat, currentLocation.lng);
   useEffect(() => {
-    if (!online || activeRide) {
+    if (!online || activeRide || !isVisible) {
       setOpenRides([]);
       return;
     }
     return observeOpenRadarRides(
-      currentLocation.lat,
-      currentLocation.lng,
+      locRef.current.lat,
+      locRef.current.lng,
       profile.vehicleType,
       setOpenRides,
     );
-  }, [online, activeRide, currentLocation.lat, currentLocation.lng, profile.vehicleType]);
+  }, [online, Boolean(activeRide), isVisible, radarGeohash, profile.vehicleType]);
 
   async function toggleOnline() {
     const prev = online;
@@ -189,6 +225,27 @@ export function DriverPanel({
     }
   }
 
+  async function handleStartReturnLeg() {
+    if (!activeRide) return;
+    haptics.confirm();
+    setOptimisticReturnRideId(activeRide.id);
+    setBusyId(activeRide.id);
+    try {
+      await startReturnLeg(activeRide.id, currentLocation.lat, currentLocation.lng);
+      setOptimisticReturnRideId(null);
+      onNotify(
+        isAr
+          ? 'بدأت رحلة العودة لنقطة الركوب!'
+          : 'Return leg started — heading back to pickup!',
+      );
+    } catch {
+      setOptimisticReturnRideId(null);
+      onNotify(isAr ? 'تعذر بدء رحلة العودة.' : 'Could not start return leg.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleCancel() {
     if (!activeRide) return;
     haptics.warning();
@@ -231,14 +288,30 @@ export function DriverPanel({
       {displayedRide ? (
         <div className="card stack" style={{ gap: 10 }}>
           <div className="row-between">
-            <span className="pill green">{statusLabel(displayedRide.status, lang)}</span>
+            <div className="row" style={{ gap: 6 }}>
+              <span className="pill green">{statusLabel(displayedRide.status, lang)}</span>
+              {displayedRide.roundTrip && (
+                <span className="pill amber">
+                  <Repeat size={12} />{' '}
+                  {displayedRide.tripLeg === 'RETURN'
+                    ? isAr
+                      ? 'العودة'
+                      : 'Return'
+                    : isAr
+                      ? 'ذهاب وعودة'
+                      : 'Round Trip'}
+                </span>
+              )}
+            </div>
             <span style={{ fontWeight: 900, fontSize: 18 }}>
               {displayFare(displayedRide)} {pricing.currencyLabel}
             </span>
           </div>
           <div style={{ fontWeight: 700 }}>{displayedRide.riderName}</div>
           <div className="small muted">
-            {displayedRide.pickupName} → {displayedRide.dropoffName}
+            {displayedRide.roundTrip && displayedRide.tripLeg === 'RETURN'
+              ? `${displayedRide.dropoffName} → ${displayedRide.pickupName}`
+              : `${displayedRide.pickupName} → ${displayedRide.dropoffName}`}
           </div>
           {displayedRide.riderIsComing && (
             <div className="pill amber">{isAr ? 'الراكب نازل الآن!' : 'Rider is coming out!'}</div>
@@ -285,17 +358,38 @@ export function DriverPanel({
               {isAr ? 'بدء الرحلة' : 'Start Trip'}
             </button>
           )}
-          {displayedRide.status === 'IN_PROGRESS' && (
-            <button
-              type="button"
-              className="btn-success"
-              disabled={busyId === displayedRide.id}
-              onClick={() => handleAdvance('COMPLETED')}
-            >
-              <CheckCircle2 size={18} />
-              <span>{isAr ? 'إنهاء الرحلة' : 'Complete Trip'}</span>
-            </button>
-          )}
+          {displayedRide.status === 'IN_PROGRESS' &&
+            (displayedRide.roundTrip && displayedRide.tripLeg !== 'RETURN' ? (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={busyId === displayedRide.id}
+                onClick={handleStartReturnLeg}
+              >
+                <Repeat size={18} />
+                <span>
+                  {isAr ? 'وصلت الوجهة — ابدأ العودة' : 'Reached Dropoff — Start Return'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-success"
+                disabled={busyId === displayedRide.id}
+                onClick={() => handleAdvance('COMPLETED')}
+              >
+                <CheckCircle2 size={18} />
+                <span>
+                  {displayedRide.roundTrip
+                    ? isAr
+                      ? 'إنهاء رحلة الذهاب والعودة'
+                      : 'Complete Round Trip'
+                    : isAr
+                      ? 'إنهاء الرحلة'
+                      : 'Complete Trip'}
+                </span>
+              </button>
+            ))}
         </div>
       ) : !online ? (
         <div className="card stack" style={{ alignItems: 'center', textAlign: 'center', padding: 24 }}>
@@ -322,7 +416,14 @@ export function DriverPanel({
           return (
             <div key={r.id} className="card stack" style={{ gap: 8 }}>
               <div className="row-between">
-                <span style={{ fontWeight: 800 }}>{r.riderName}</span>
+                <div className="row" style={{ gap: 6 }}>
+                  <span style={{ fontWeight: 800 }}>{r.riderName}</span>
+                  {r.roundTrip && (
+                    <span className="pill amber">
+                      <Repeat size={11} /> {isAr ? 'ذهاب وعودة' : 'Round Trip'}
+                    </span>
+                  )}
+                </div>
                 <span style={{ fontWeight: 900, color: '#86efac' }}>
                   {r.riderOfferFare} {pricing.currencyLabel}
                 </span>

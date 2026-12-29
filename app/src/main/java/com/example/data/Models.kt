@@ -243,6 +243,8 @@ data class Ride(
     val lastMessageSenderId: String = "",
     val hiddenByRider: Boolean = false,
     val hiddenByDriver: Boolean = false,
+    val roundTrip: Boolean = false,
+    val tripLeg: String = "OUTBOUND",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -250,6 +252,7 @@ data class Ride(
     val vehicleTypeEnum: VehicleType get() = VehicleType.fromRaw(vehicleType)
     val paymentMethodEnum: PaymentMethod get() = PaymentMethod.fromRaw(paymentMethod)
     val displayFare: Double get() = agreedFare ?: riderOfferFare
+    val isReturnLeg: Boolean get() = roundTrip && tripLeg == "RETURN"
 }
 
 @Keep
@@ -389,8 +392,8 @@ data class PasswordResetRequest(
 @Keep
 @IgnoreExtraProperties
 data class AppReleaseConfig(
-    val latestVersionCode: Long = 3L,
-    val latestVersionName: String = "1.2",
+    val latestVersionCode: Long = 5L,
+    val latestVersionName: String = "1.4",
     val minSupportedVersionCode: Long = 1L,
     val updateUrl: String = "",
     val releaseNotes: String = "",

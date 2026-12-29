@@ -178,6 +178,8 @@ function parseRide(id: string, data: Record<string, unknown>): Ride {
     lastMessageSenderId: asStr(data.lastMessageSenderId),
     hiddenByRider: asBool(data.hiddenByRider),
     hiddenByDriver: asBool(data.hiddenByDriver),
+    roundTrip: asBool(data.roundTrip),
+    tripLeg: data.tripLeg === 'RETURN' ? 'RETURN' : 'OUTBOUND',
     createdAtMillis: tsMillis(data.createdAt),
     updatedAtMillis: tsMillis(data.updatedAt),
   };
@@ -438,9 +440,17 @@ export function observeThemeConfig(onChange: (theme: AppThemeId) => void): Unsub
 // --- Active Drivers ---
 export function observeNearbyDrivers(
   onChange: (drivers: ActiveDriver[]) => void,
+  center?: { lat: number; lng: number },
 ): Unsubscribe {
   const database = requireDb();
-  const q = query(collection(database, 'active_drivers'), where('online', '==', true), limit(50));
+  const q = center
+    ? query(
+        collection(database, 'active_drivers'),
+        where('online', '==', true),
+        where('geohash6', 'in', neighborWindow(center.lat, center.lng)),
+        limit(25),
+      )
+    : query(collection(database, 'active_drivers'), where('online', '==', true), limit(25));
   return onSnapshot(
     q,
     (snap) => onChange(snap.docs.map((d) => parseDriver(d.id, d.data()))),
@@ -561,7 +571,7 @@ export function observeTripsHistory(
 ): Unsubscribe {
   const database = requireDb();
   const field = role === 'DRIVER' ? 'driverId' : 'riderId';
-  const q = query(collection(database, 'rides'), where(field, '==', uid), limit(40));
+  const q = query(collection(database, 'rides'), where(field, '==', uid), limit(25));
   return onSnapshot(
     q,
     (snap) => {
@@ -590,6 +600,7 @@ export async function createRide(params: {
   vehicleType: VehicleType;
   paymentMethod: PaymentMethod;
   note: string;
+  roundTrip?: boolean;
 }): Promise<string> {
   const database = requireDb();
   const uid = requireUid();
@@ -615,6 +626,8 @@ export async function createRide(params: {
     etaMinutes: Math.min(300, Math.max(1, Math.round(params.etaMinutes))),
     suggestedFare: Math.min(10000, Math.max(1, Math.round(params.suggestedFare))),
     riderOfferFare: Math.min(10000, Math.max(1, Math.round(params.riderOfferFare))),
+    roundTrip: Boolean(params.roundTrip),
+    tripLeg: 'OUTBOUND',
     note: clampStr(params.note, 200),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -680,7 +693,7 @@ export function observeOffers(
   const q = query(
     collection(database, 'rides', rideId, 'offers'),
     where('status', '==', 'PENDING'),
-    limit(20),
+    limit(15),
   );
   return onSnapshot(
     q,
@@ -831,6 +844,22 @@ export async function advanceDriverTrip(
   });
 }
 
+export async function startReturnLeg(
+  rideId: string,
+  lat: number,
+  lng: number,
+  bearing = 0,
+): Promise<void> {
+  const database = requireDb();
+  await updateDoc(doc(database, 'rides', rideId), {
+    tripLeg: 'RETURN',
+    driverLat: Math.min(90, Math.max(-90, lat)),
+    driverLng: Math.min(180, Math.max(-180, lng)),
+    driverBearing: ((bearing % 360) + 360) % 360,
+    updatedAt: serverTimestamp(),
+  });
+}
+
 // --- Chat ---
 export function observeMessages(
   rideId: string,
@@ -840,7 +869,7 @@ export function observeMessages(
   const q = query(
     collection(database, 'rides', rideId, 'messages'),
     orderBy('createdAt', 'asc'),
-    limit(100),
+    limit(60),
   );
   return onSnapshot(
     q,

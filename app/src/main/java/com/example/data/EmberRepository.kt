@@ -517,19 +517,24 @@ class EmberRepository(private val db: FirebaseFirestore) {
         routeEtaMinutes: Int? = null,
         pricing: PricingConfig = PricingConfig(),
         vehicleType: VehicleType = VehicleType.CAR,
-        paymentMethod: PaymentMethod = PaymentMethod.CASH
+        paymentMethod: PaymentMethod = PaymentMethod.CASH,
+        roundTrip: Boolean = false
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("rides").document()
         val path = docRef.path
         return try {
-            val rawDist = routeDistanceKm ?: GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng))
-            val distKm = rawDist.coerceIn(0.1, 200.0)
-            val etaMins = (routeEtaMinutes ?: GeoHash.estimateMinutes(distKm)).toLong().coerceIn(1L, 300L)
+            val oneWayDist = (routeDistanceKm ?: GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng)))
+                .coerceIn(0.1, 200.0)
+            val oneWayEta = (routeEtaMinutes ?: GeoHash.estimateMinutes(oneWayDist, vehicleType)).coerceIn(1, 300)
             val insideMostakbal = ServiceArea.isTripInsideMostakbalCity(pickup, dropoff)
-            val suggested = GeoHash.calculateSuggestedFare(distKm, etaMins.toInt(), pricing, vehicleType, insideMostakbal).coerceIn(1.0, 10000.0)
-            val minAllowed = pricing.minFareFor(vehicleType, insideMostakbal).coerceIn(1.0, 10000.0)
-            val maxAllowed = pricing.maxFareFor(vehicleType, insideMostakbal).coerceIn(minAllowed, 10000.0)
+            val multiplier = if (roundTrip) 2.0 else 1.0
+            val distKm = (oneWayDist * multiplier).coerceIn(0.1, 200.0)
+            val etaMins = (oneWayEta * (if (roundTrip) 2L else 1L)).coerceIn(1L, 300L)
+            val oneWaySuggested = GeoHash.calculateSuggestedFare(oneWayDist, oneWayEta, pricing, vehicleType, insideMostakbal)
+            val suggested = (oneWaySuggested * multiplier).coerceIn(1.0, 10000.0)
+            val minAllowed = (pricing.minFareFor(vehicleType, insideMostakbal) * multiplier).coerceIn(1.0, 10000.0)
+            val maxAllowed = (pricing.maxFareFor(vehicleType, insideMostakbal) * multiplier).coerceIn(minAllowed, 10000.0)
             val safeOffer = riderOfferFare.coerceIn(minAllowed, maxAllowed)
             val cleanNote = note.trim().take(200)
             val payload = buildMap<String, Any?> {
@@ -550,6 +555,8 @@ class EmberRepository(private val db: FirebaseFirestore) {
                 put("etaMinutes", etaMins)
                 put("suggestedFare", suggested)
                 put("riderOfferFare", safeOffer)
+                put("roundTrip", roundTrip)
+                put("tripLeg", "OUTBOUND")
                 if (cleanNote.isNotEmpty()) put("note", cleanNote)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
@@ -711,8 +718,52 @@ class EmberRepository(private val db: FirebaseFirestore) {
             db.runTransaction(strictOnlineTxOptions) { txn ->
                 val snap = txn.get(rideRef)
                 val currentStatus = RideStatus.fromRaw(snap.getString("status"))
+                val isRoundTrip = snap.getBoolean("roundTrip") == true
+                val currentLeg = snap.getString("tripLeg") ?: "OUTBOUND"
                 if (!snap.exists() || !RideStateMachine.canAdvanceDriver(currentStatus, nextStatus)) {
                     throw IllegalStateException("Invalid trip state transition: ${currentStatus.label} -> ${nextStatus.label}")
+                }
+                if (isRoundTrip && currentLeg == "OUTBOUND" && nextStatus == RideStatus.COMPLETED) {
+                    throw IllegalStateException("Start the return leg before completing a round trip.")
+                }
+                txn.update(rideRef, updates)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startReturnLeg(
+        rideId: String,
+        driverLocation: LatLng?,
+        bearing: Double?
+    ): Result<Unit> {
+        requireUserId()
+        val path = "rides/$rideId"
+        return try {
+            val updates = buildMap<String, Any?> {
+                put("tripLeg", "RETURN")
+                if (driverLocation != null) {
+                    put("driverLat", driverLocation.lat.coerceIn(-90.0, 90.0))
+                    put("driverLng", driverLocation.lng.coerceIn(-180.0, 180.0))
+                }
+                if (bearing != null) {
+                    put("driverBearing", ((bearing % 360.0) + 360.0) % 360.0)
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }.filterValues { it != null }
+            val rideRef = db.collection("rides").document(rideId)
+            db.runTransaction(strictOnlineTxOptions) { txn ->
+                val snap = txn.get(rideRef)
+                val currentStatus = RideStatus.fromRaw(snap.getString("status"))
+                val isRoundTrip = snap.getBoolean("roundTrip") == true
+                val currentLeg = snap.getString("tripLeg") ?: "OUTBOUND"
+                if (!snap.exists() || currentStatus != RideStatus.IN_PROGRESS || !isRoundTrip || currentLeg == "RETURN") {
+                    throw IllegalStateException("Cannot start return leg for this trip state.")
                 }
                 txn.update(rideRef, updates)
             }.await()
@@ -1856,7 +1907,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "config/release"
         val latestCode = config.latestVersionCode.coerceIn(1L, 100_000L)
         val minCode = config.minSupportedVersionCode.coerceIn(1L, latestCode)
-        val cleanName = config.latestVersionName.trim().take(24).ifBlank { "1.2" }
+        val cleanName = config.latestVersionName.trim().take(24).ifBlank { "1.4" }
         val cleanUrl = config.updateUrl.trim().take(400)
         if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
             return Result.failure(IllegalArgumentException("Update URL must start with https:// or be empty."))

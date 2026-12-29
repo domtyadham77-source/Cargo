@@ -138,8 +138,11 @@ class TripTrackingService : Service() {
                 .collect { loc ->
                     if (!isDriverRole) return@collect
                     val now = System.currentTimeMillis()
+                    val elapsedMs = if (lastPublishMs == 0L) Long.MAX_VALUE else (now - lastPublishMs)
                     val movedKm = lastPublishLoc?.let { GeoHash.haversineKm(it, loc) } ?: 999.0
-                    if ((now - lastPublishMs) < 3800L && movedKm < 0.015) return@collect
+                    if (!com.example.data.GpsPublishPolicy.shouldPublish(elapsedMs, movedKm, forceImmediate = lastPublishLoc == null)) {
+                        return@collect
+                    }
 
                     val prev = lastPublishLoc ?: loc
                     val bearing = if (GeoHash.haversineKm(prev, loc) >= 0.005) {

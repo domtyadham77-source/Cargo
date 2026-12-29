@@ -12,7 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { auth, isFirebaseConfigured } from './config/firebase.ts';
-import { calculateSuggestedFare } from './geo/geoHash.ts';
+import { calculateSuggestedFare, encodeGeoHash } from './geo/geoHash.ts';
 import { fetchDrivingRoute, reverseGeocode } from './geo/routing.ts';
 import {
   contains,
@@ -77,6 +77,7 @@ export function App() {
   });
   const [darkMap, setDarkMap] = useState(true);
   const [online, setOnline] = useState(() => navigator.onLine);
+  const [isPageVisible, setIsPageVisible] = useState(() => document.visibilityState === 'visible');
   const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -96,6 +97,7 @@ export function App() {
   const [routeDistanceKm, setRouteDistanceKm] = useState(0);
   const [routeEtaMinutes, setRouteEtaMinutes] = useState(0);
   const [vehicleType, setVehicleType] = useState<VehicleType>('CAR');
+  const [roundTrip, setRoundTrip] = useState(false);
   const [focusTarget, setFocusTarget] = useState<LatLng | null>(null);
   const [currentLocation, setCurrentLocation] = useState<LatLng>(PRIMARY_HUB);
   const [chatRide, setChatRide] = useState<Ride | null>(null);
@@ -150,15 +152,18 @@ export function App() {
     document.documentElement.dataset.theme = activeTheme;
   }, [activeTheme]);
 
-  // Online/offline status
+  // Online/offline & page visibility status
   useEffect(() => {
     const up = () => setOnline(true);
     const down = () => setOnline(false);
+    const onVisibility = () => setIsPageVisible(document.visibilityState === 'visible');
     window.addEventListener('online', up);
     window.addEventListener('offline', down);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('online', up);
       window.removeEventListener('offline', down);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 
@@ -216,7 +221,7 @@ export function App() {
     });
   }, []);
 
-  // Firestore observers after sign-in
+  // Core Firestore observers after sign-in
   useEffect(() => {
     if (!firebaseUser) return;
     const unsubs = [
@@ -227,12 +232,31 @@ export function App() {
       observePricingConfig(setPricing),
       observeReleaseConfig(setRelease),
       observeThemeConfig(setActiveTheme),
-      observeNearbyDrivers(setNearbyDrivers),
       observeActiveRiderRide(firebaseUser.uid, setRiderRide),
       observeActiveDriverRide(firebaseUser.uid, setDriverRide),
     ];
     return () => unsubs.forEach((u) => u());
   }, [firebaseUser]);
+
+  // Nearby drivers listener: active only when visible on Home in Rider mode before matching, keyed by geohash cell
+  const nearbyLat = riderRide ? riderRide.pickupLat : pickup?.lat ?? currentLocation.lat;
+  const nearbyLng = riderRide ? riderRide.pickupLng : pickup?.lng ?? currentLocation.lng;
+  const nearbyGeohash = encodeGeoHash(nearbyLat, nearbyLng);
+  const shouldObserveNearby = Boolean(
+    firebaseUser &&
+      isPageVisible &&
+      activeTab === 'home' &&
+      role === 'RIDER' &&
+      (!riderRide || riderRide.status === 'OPEN'),
+  );
+  useEffect(() => {
+    if (!shouldObserveNearby) {
+      setNearbyDrivers([]);
+      return;
+    }
+    return observeNearbyDrivers(setNearbyDrivers, { lat: nearbyLat, lng: nearbyLng });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shouldObserveNearby, nearbyGeohash]);
 
   // Offers observer for open rider ride
   useEffect(() => {
@@ -243,27 +267,48 @@ export function App() {
     return observeOffers(riderRide.id, setOffers);
   }, [riderRide?.id, riderRide?.status]);
 
-  // Route calculation for planning or active ride
+  // Route calculation keyed on primitive coordinates so driver GPS updates never re-fetch the route
+  const activeRouteRide = role === 'DRIVER' ? driverRide : riderRide;
+  const activeIsReturnLeg = Boolean(activeRouteRide?.roundTrip && activeRouteRide.tripLeg === 'RETURN');
+  const routeFromLat = activeRouteRide
+    ? activeIsReturnLeg
+      ? activeRouteRide.dropoffLat
+      : activeRouteRide.pickupLat
+    : pickup?.lat ?? null;
+  const routeFromLng = activeRouteRide
+    ? activeIsReturnLeg
+      ? activeRouteRide.dropoffLng
+      : activeRouteRide.pickupLng
+    : pickup?.lng ?? null;
+  const routeToLat = activeRouteRide
+    ? activeIsReturnLeg
+      ? activeRouteRide.pickupLat
+      : activeRouteRide.dropoffLat
+    : dropoff?.lat ?? null;
+  const routeToLng = activeRouteRide
+    ? activeIsReturnLeg
+      ? activeRouteRide.pickupLng
+      : activeRouteRide.dropoffLng
+    : dropoff?.lng ?? null;
+  const routeVehicleType = activeRouteRide?.vehicleType ?? vehicleType;
   useEffect(() => {
-    const active = role === 'DRIVER' ? driverRide : riderRide;
-    const from = active
-      ? { lat: active.pickupLat, lng: active.pickupLng }
-      : pickup
-        ? { lat: pickup.lat, lng: pickup.lng }
-        : null;
-    const to = active
-      ? { lat: active.dropoffLat, lng: active.dropoffLng }
-      : dropoff
-        ? { lat: dropoff.lat, lng: dropoff.lng }
-        : null;
-    if (!from || !to) {
+    if (
+      routeFromLat === null ||
+      routeFromLng === null ||
+      routeToLat === null ||
+      routeToLng === null
+    ) {
       setRoutePoints([]);
       setRouteDistanceKm(0);
       setRouteEtaMinutes(0);
       return;
     }
     let cancelled = false;
-    void fetchDrivingRoute(from, to, active?.vehicleType ?? vehicleType).then((res) => {
+    void fetchDrivingRoute(
+      { lat: routeFromLat, lng: routeFromLng },
+      { lat: routeToLat, lng: routeToLng },
+      routeVehicleType,
+    ).then((res) => {
       if (cancelled) return;
       setRoutePoints(res.points);
       setRouteDistanceKm(res.distanceKm);
@@ -272,22 +317,25 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [pickup, dropoff, riderRide, driverRide, role, vehicleType]);
+  }, [routeFromLat, routeFromLng, routeToLat, routeToLng, routeVehicleType]);
 
   const suggestedFare = useMemo(() => {
-    if (!pickup || !dropoff || routeDistanceKm <= 0) return pricing.minFare;
+    const mult = roundTrip ? 2 : 1;
+    if (!pickup || !dropoff || routeDistanceKm <= 0) return pricing.minFare * mult;
     const insideMostakbal = isTripInsideMostakbalCity(
       { lat: pickup.lat, lng: pickup.lng },
       { lat: dropoff.lat, lng: dropoff.lng },
     );
-    return calculateSuggestedFare(
-      routeDistanceKm,
-      routeEtaMinutes,
-      pricing,
-      vehicleType,
-      insideMostakbal,
+    return (
+      calculateSuggestedFare(
+        routeDistanceKm,
+        routeEtaMinutes,
+        pricing,
+        vehicleType,
+        insideMostakbal,
+      ) * mult
     );
-  }, [pickup, dropoff, routeDistanceKm, routeEtaMinutes, pricing, vehicleType]);
+  }, [pickup, dropoff, routeDistanceKm, routeEtaMinutes, pricing, vehicleType, roundTrip]);
 
   const locateMe = useCallback(() => {
     if (!('geolocation' in navigator)) {
@@ -403,13 +451,20 @@ export function App() {
   const activeRideForRole = role === 'DRIVER' ? driverRide : riderRide;
   const hasVisibleOffers =
     role === 'RIDER' && riderRide?.status === 'OPEN' && offers.length > 0;
+  const activeReturnLeg = Boolean(
+    activeRideForRole?.roundTrip && activeRideForRole.tripLeg === 'RETURN',
+  );
   const mapPickup = activeRideForRole
-    ? { lat: activeRideForRole.pickupLat, lng: activeRideForRole.pickupLng }
+    ? activeReturnLeg
+      ? { lat: activeRideForRole.dropoffLat, lng: activeRideForRole.dropoffLng }
+      : { lat: activeRideForRole.pickupLat, lng: activeRideForRole.pickupLng }
     : pickup
       ? { lat: pickup.lat, lng: pickup.lng }
       : null;
   const mapDropoff = activeRideForRole
-    ? { lat: activeRideForRole.dropoffLat, lng: activeRideForRole.dropoffLng }
+    ? activeReturnLeg
+      ? { lat: activeRideForRole.pickupLat, lng: activeRideForRole.pickupLng }
+      : { lat: activeRideForRole.dropoffLat, lng: activeRideForRole.dropoffLng }
     : dropoff
       ? { lat: dropoff.lat, lng: dropoff.lng }
       : null;
@@ -589,6 +644,8 @@ export function App() {
                 suggestedFare={suggestedFare}
                 vehicleType={vehicleType}
                 onVehicleTypeChange={setVehicleType}
+                roundTrip={roundTrip}
+                onRoundTripChange={setRoundTrip}
                 onSelectPickup={(p) => {
                   setPickup(p);
                   setFocusTarget({ lat: p.lat, lng: p.lng });

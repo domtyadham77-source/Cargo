@@ -86,27 +86,38 @@ data class RideDraft(
     val routeDistanceKm: Double? = null,
     val routeEtaMinutes: Int? = null,
     val routeMotoEtaMinutes: Int? = null,
-    val isStreetRoute: Boolean = false
+    val isStreetRoute: Boolean = false,
+    val roundTrip: Boolean = false
 ) {
     val hasDropoff: Boolean
         get() = dropoff != null
-    val distanceKm: Double
+    val tripMultiplier: Double
+        get() = if (roundTrip) 2.0 else 1.0
+    val oneWayDistanceKm: Double
         get() {
             val dest = dropoff ?: return 0.0
             return routeDistanceKm ?: GeoHash.estimateRoadKm(
                 GeoHash.haversineKm(LatLng(pickup.lat, pickup.lng), LatLng(dest.lat, dest.lng))
             )
         }
+    val distanceKm: Double
+        get() = oneWayDistanceKm * tripMultiplier
+    val oneWayEtaMinutes: Int
+        get() {
+            if (dropoff == null) return 0
+            return routeEtaMinutes ?: GeoHash.estimateMinutes(oneWayDistanceKm, VehicleType.CAR)
+        }
+    val oneWayMotoEtaMinutes: Int
+        get() {
+            if (dropoff == null) return 0
+            return routeMotoEtaMinutes ?: GeoHash.estimateMinutes(oneWayDistanceKm, VehicleType.MOTORCYCLE)
+        }
+    val oneWayActiveVehicleEtaMinutes: Int
+        get() = if (vehicleType == VehicleType.MOTORCYCLE) oneWayMotoEtaMinutes else oneWayEtaMinutes
     val etaMinutes: Int
-        get() {
-            if (dropoff == null) return 0
-            return routeEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.CAR)
-        }
+        get() = oneWayEtaMinutes * (if (roundTrip) 2 else 1)
     val motoEtaMinutes: Int
-        get() {
-            if (dropoff == null) return 0
-            return routeMotoEtaMinutes ?: GeoHash.estimateMinutes(distanceKm, VehicleType.MOTORCYCLE)
-        }
+        get() = oneWayMotoEtaMinutes * (if (roundTrip) 2 else 1)
     val activeVehicleEtaMinutes: Int
         get() = if (vehicleType == VehicleType.MOTORCYCLE) motoEtaMinutes else etaMinutes
     val isInsideMostakbal: Boolean
@@ -115,20 +126,20 @@ data class RideDraft(
         get() = if (dropoff == null) {
             0.0
         } else {
-            GeoHash.calculateSuggestedFare(distanceKm, etaMinutes, pricing, VehicleType.CAR, isInsideMostakbal)
+            GeoHash.calculateSuggestedFare(oneWayDistanceKm, oneWayEtaMinutes, pricing, VehicleType.CAR, isInsideMostakbal) * tripMultiplier
         }
     val motoSuggestedFare: Double
         get() = if (dropoff == null) {
             0.0
         } else {
-            GeoHash.calculateSuggestedFare(distanceKm, motoEtaMinutes, pricing, VehicleType.MOTORCYCLE, isInsideMostakbal)
+            GeoHash.calculateSuggestedFare(oneWayDistanceKm, oneWayMotoEtaMinutes, pricing, VehicleType.MOTORCYCLE, isInsideMostakbal) * tripMultiplier
         }
     val suggestedFare: Double
         get() = if (vehicleType == VehicleType.MOTORCYCLE) motoSuggestedFare else carSuggestedFare
     val minFare: Double
-        get() = pricing.minFareFor(vehicleType, isInsideMostakbal)
+        get() = pricing.minFareFor(vehicleType, isInsideMostakbal) * tripMultiplier
     val maxFare: Double
-        get() = pricing.maxFareFor(vehicleType, isInsideMostakbal)
+        get() = pricing.maxFareFor(vehicleType, isInsideMostakbal) * tripMultiplier
 }
 
 data class CaptainEarningsStats(
@@ -509,6 +520,7 @@ class EmberViewModel(
     private val _optimisticRiderFareOverride = MutableStateFlow<Pair<String, Double>?>(null)
     private val _optimisticRiderComingIds = MutableStateFlow<Set<String>>(emptySet())
     private val _optimisticDriverStatusOverride = MutableStateFlow<Pair<String, RideStatus>?>(null)
+    private val _optimisticDriverReturnLegIds = MutableStateFlow<Set<String>>(emptySet())
     private val _optimisticDeclinedOfferIds = MutableStateFlow<Set<String>>(emptySet())
     private val _optimisticChatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
 
@@ -541,8 +553,9 @@ class EmberViewModel(
     val activeDriverRide: StateFlow<Ride?> = combine(
         driverRidesState,
         _dismissedDriverCompletedRideId,
-        _optimisticDriverStatusOverride
-    ) { state, dismissedId, statusOverride ->
+        _optimisticDriverStatusOverride,
+        _optimisticDriverReturnLegIds
+    ) { state, dismissedId, statusOverride, returnLegIds ->
         val rides = (state as? UiState.Success)?.data.orEmpty()
         val base = rides.firstOrNull { it.statusEnum.isActiveForDriver }
             ?: rides.firstOrNull {
@@ -551,9 +564,14 @@ class EmberViewModel(
                     it.id != dismissedId
             }
         base?.let { ride ->
+            var next = ride
             if (statusOverride != null && statusOverride.first == ride.id) {
-                ride.copy(status = statusOverride.second.name)
-            } else ride
+                next = next.copy(status = statusOverride.second.name)
+            }
+            if (ride.id in returnLegIds && ride.roundTrip && next.statusEnum == RideStatus.IN_PROGRESS) {
+                next = next.copy(tripLeg = "RETURN")
+            }
+            next
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
@@ -574,12 +592,18 @@ class EmberViewModel(
     ) { currentRole, online, loc, pState ->
         if (currentRole == UserRole.DRIVER && online) {
             val vt = (pState as? UiState.Success)?.data?.vehicleTypeEnum ?: VehicleType.CAR
-            loc to vt
+            Triple(GeoHash.encode(loc.lat, loc.lng, precision = 6), loc, vt)
         } else null
-    }.flatMapLatest { spec ->
+    }
+        .distinctUntilChanged { a, b ->
+            if (a == null && b == null) true
+            else if (a == null || b == null) false
+            else a.first == b.first && a.third == b.third
+        }
+        .flatMapLatest { spec ->
         if (spec == null) flowOf(emptyList())
         else {
-            val (loc, captainVehicleType) = spec
+            val (_, loc, captainVehicleType) = spec
             repository.observeOpenRidesInGeohashWindow(loc)
                 .map { rides ->
                     // Strict vehicle-type dispatch + sort nearest pickups first inside the 7-hex cluster
@@ -606,7 +630,13 @@ class EmberViewModel(
                 LatLng(d.pickup.lat, d.pickup.lng)
             }
         } else null
-    }.flatMapLatest { pickupCenter ->
+    }
+        .distinctUntilChanged { a, b ->
+            if (a == null && b == null) true
+            else if (a == null || b == null) false
+            else GeoHash.encode(a.lat, a.lng, precision = 6) == GeoHash.encode(b.lat, b.lng, precision = 6)
+        }
+        .flatMapLatest { pickupCenter ->
         if (pickupCenter == null) flowOf(pickupCenterFallback() to emptyList())
         else {
             repository.observeNearbyDrivers(pickupCenter)
@@ -945,13 +975,21 @@ class EmberViewModel(
                 when {
                     currentRole == UserRole.RIDER && riderRide != null ->
                         Triple(
-                            LatLng(riderRide.pickupLat, riderRide.pickupLng) to LatLng(riderRide.dropoffLat, riderRide.dropoffLng),
+                            if (riderRide.isReturnLeg) {
+                                LatLng(riderRide.dropoffLat, riderRide.dropoffLng) to LatLng(riderRide.pickupLat, riderRide.pickupLng)
+                            } else {
+                                LatLng(riderRide.pickupLat, riderRide.pickupLng) to LatLng(riderRide.dropoffLat, riderRide.dropoffLng)
+                            },
                             false,
                             riderRide.vehicleTypeEnum
                         )
                     currentRole == UserRole.DRIVER && driverRide != null ->
                         Triple(
-                            LatLng(driverRide.pickupLat, driverRide.pickupLng) to LatLng(driverRide.dropoffLat, driverRide.dropoffLng),
+                            if (driverRide.isReturnLeg) {
+                                LatLng(driverRide.dropoffLat, driverRide.dropoffLng) to LatLng(driverRide.pickupLat, driverRide.pickupLng)
+                            } else {
+                                LatLng(driverRide.pickupLat, driverRide.pickupLng) to LatLng(driverRide.dropoffLat, driverRide.dropoffLng)
+                            },
                             false,
                             driverRide.vehicleTypeEnum
                         )
@@ -976,7 +1014,7 @@ class EmberViewModel(
                 fetchMainRouteIfNeeded(endpoints.first, endpoints.second, updateDraftFare, vType)
             }
         }
-        // Automatically refresh live approach route (Captain -> Pickup or Captain -> Drop-off)
+        // Automatically refresh live approach route (Captain -> Pickup, Drop-off, or Return to Pickup)
         viewModelScope.launch {
             combine(role, activeRiderRide, activeDriverRide) { currentRole, riderRide, driverRide ->
                 val ride = if (currentRole == UserRole.RIDER) riderRide else driverRide
@@ -994,12 +1032,12 @@ class EmberViewModel(
                     return@collect
                 }
                 val origin = LatLng(ride.driverLat, ride.driverLng)
-                val target = if (ride.statusEnum == RideStatus.IN_PROGRESS) {
+                val target = if (ride.statusEnum == RideStatus.IN_PROGRESS && !ride.isReturnLeg) {
                     LatLng(ride.dropoffLat, ride.dropoffLng)
                 } else {
                     LatLng(ride.pickupLat, ride.pickupLng)
                 }
-                val targetKey = "${ride.id}_${ride.status}"
+                val targetKey = "${ride.id}_${ride.status}_${ride.tripLeg}"
                 val movedKm = lastApproachOrigin?.let { GeoHash.haversineKm(it, origin) } ?: 999.0
                 if (targetKey != lastApproachTargetKey || movedKm >= 0.20) {
                     lastApproachTargetKey = targetKey
@@ -1553,6 +1591,16 @@ class EmberViewModel(
         _draft.value = _draft.value.copy(autoAccept = enabled)
     }
 
+    fun toggleRoundTrip(enabled: Boolean) {
+        val current = _draft.value
+        val next = current.copy(roundTrip = enabled)
+        _draft.value = if (next.dropoff != null) {
+            next.copy(riderOfferFare = next.suggestedFare)
+        } else {
+            next.copy(riderOfferFare = 0.0)
+        }
+    }
+
     fun saveHomePlace(place: CityPlace) {
         if (!ServiceArea.contains(place.lat, place.lng)) {
             _events.tryEmit(ServiceArea.outsideZoneMessage(lastLanguageCode == "ar"))
@@ -1638,10 +1686,11 @@ class EmberViewModel(
                 riderOfferFare = d.riderOfferFare,
                 note = d.note,
                 routeDistanceKm = d.routeDistanceKm,
-                routeEtaMinutes = d.activeVehicleEtaMinutes,
+                routeEtaMinutes = d.oneWayActiveVehicleEtaMinutes,
                 pricing = d.pricing,
                 vehicleType = d.vehicleType,
-                paymentMethod = d.paymentMethod
+                paymentMethod = d.paymentMethod,
+                roundTrip = d.roundTrip
             )
             res.onSuccess { rideId ->
                 autoAcceptRideId = if (d.autoAccept) rideId else null
@@ -1655,8 +1704,13 @@ class EmberViewModel(
                     )
                 )
                 _events.tryEmit(
-                    if (lastLanguageCode == "ar") "تم إرسال طلبك لأقرب كباتن ${d.vehicleType.labelAr}!"
-                    else "Broadcast to nearby ${d.vehicleType.labelEn} captains!"
+                    if (lastLanguageCode == "ar") {
+                        if (d.roundTrip) "تم إرسال طلب ذهاب وعودة لأقرب كباتن ${d.vehicleType.labelAr}!"
+                        else "تم إرسال طلبك لأقرب كباتن ${d.vehicleType.labelAr}!"
+                    } else {
+                        if (d.roundTrip) "Round trip broadcast to nearby ${d.vehicleType.labelEn} captains!"
+                        else "Broadcast to nearby ${d.vehicleType.labelEn} captains!"
+                    }
                 )
             }.onFailure {
                 _events.tryEmit(friendlyFirestoreMessage(it, "Could not create ride request."))
@@ -1674,8 +1728,9 @@ class EmberViewModel(
             ride.dropoffLat,
             ride.dropoffLng
         )
-        val minF = cfg.minFareFor(ride.vehicleTypeEnum, insideMostakbal)
-        val maxF = cfg.maxFareFor(ride.vehicleTypeEnum, insideMostakbal)
+        val multiplier = if (ride.roundTrip) 2.0 else 1.0
+        val minF = cfg.minFareFor(ride.vehicleTypeEnum, insideMostakbal) * multiplier
+        val maxF = cfg.maxFareFor(ride.vehicleTypeEnum, insideMostakbal) * multiplier
         val nextFare = (round((ride.riderOfferFare + delta))).coerceIn(minF, maxF)
         if (delta > 0 && nextFare <= ride.riderOfferFare + 0.01) {
             _events.tryEmit(
@@ -1964,6 +2019,34 @@ class EmberViewModel(
     }
 
     fun advanceDriverTrip(ride: Ride) {
+        if (ride.roundTrip && ride.statusEnum == RideStatus.IN_PROGRESS && !ride.isReturnLeg) {
+            val targetLoc = if (_hasLocationPermission.value) {
+                currentLocation.value
+            } else {
+                LatLng(ride.dropoffLat, ride.dropoffLng)
+            }
+            _optimisticDriverReturnLegIds.value = _optimisticDriverReturnLegIds.value + ride.id
+            launchOnlineMutation {
+                val bearing = GeoHash.bearingDegrees(
+                    targetLoc,
+                    LatLng(ride.pickupLat, ride.pickupLng)
+                )
+                val res = repository.startReturnLeg(ride.id, targetLoc, bearing)
+                res.onSuccess {
+                    _optimisticDriverReturnLegIds.value = _optimisticDriverReturnLegIds.value - ride.id
+                    _currentLocation.value = targetLoc
+                    _cameraFitTrigger.value++
+                    _events.tryEmit(
+                        if (lastLanguageCode == "ar") "بدأت رحلة العودة لنقطة الركوب!"
+                        else "Return leg started — heading back to pickup!"
+                    )
+                }.onFailure {
+                    _optimisticDriverReturnLegIds.value = _optimisticDriverReturnLegIds.value - ride.id
+                    _events.tryEmit(friendlyFirestoreMessage(it, "Could not start return leg."))
+                }
+            }
+            return
+        }
         val next = when (ride.statusEnum) {
             RideStatus.MATCHED -> RideStatus.ARRIVED
             RideStatus.ARRIVED -> RideStatus.IN_PROGRESS
@@ -1979,7 +2062,11 @@ class EmberViewModel(
                     (ride.pickupLat + ride.dropoffLat) / 2.0,
                     (ride.pickupLng + ride.dropoffLng) / 2.0
                 )
-                RideStatus.COMPLETED -> LatLng(ride.dropoffLat, ride.dropoffLng)
+                RideStatus.COMPLETED -> if (ride.isReturnLeg) {
+                    LatLng(ride.pickupLat, ride.pickupLng)
+                } else {
+                    LatLng(ride.dropoffLat, ride.dropoffLng)
+                }
                 else -> currentLocation.value
             }
         }

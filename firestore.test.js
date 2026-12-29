@@ -1355,4 +1355,127 @@ test("Users can delete their own profile for Play account deletion compliance, b
   await assertSucceeds(riderDb.collection("users").doc(RIDER_UID).delete());
 });
 
+test("Round trip rides enforce optional fields, outbound start, immutable roundTrip, and driver return leg before completion", async () => {
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const driverDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const rideId = "ride_round_trip_1";
+
+  // Creating a round trip starting on RETURN leg must fail
+  await assertFails(
+    riderDb.collection("rides").doc("ride_round_trip_bad_leg").set({
+      ...baseRidePayload(RIDER_UID),
+      roundTrip: true,
+      tripLeg: "RETURN",
+      distanceKm: 19.6,
+      etaMinutes: 36,
+      suggestedFare: 90.0,
+      riderOfferFare: 90.0,
+    })
+  );
+
+  // Creating a valid round trip starting on OUTBOUND leg succeeds
+  await assertSucceeds(
+    riderDb.collection("rides").doc(rideId).set({
+      ...baseRidePayload(RIDER_UID),
+      roundTrip: true,
+      tripLeg: "OUTBOUND",
+      distanceKm: 19.6,
+      etaMinutes: 36,
+      suggestedFare: 90.0,
+      riderOfferFare: 90.0,
+    })
+  );
+
+  // Rider cannot mutate roundTrip after create
+  await assertFails(
+    riderDb.collection("rides").doc(rideId).update({
+      roundTrip: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Driver claims the open round trip ride
+  await assertSucceeds(
+    driverDb.collection("rides").doc(rideId).update({
+      status: "MATCHED",
+      driverId: DRIVER_UID,
+      driverName: "Bob Driver",
+      vehicleSummary: "Black Toyota Camry",
+      vehiclePlate: "EMB-408",
+      agreedFare: 90.0,
+      driverLat: 30.16,
+      driverLng: 31.55,
+      driverBearing: 45,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Advance MATCHED -> ARRIVED -> IN_PROGRESS
+  await assertSucceeds(
+    driverDb.collection("rides").doc(rideId).update({
+      status: "ARRIVED",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertSucceeds(
+    driverDb.collection("rides").doc(rideId).update({
+      status: "IN_PROGRESS",
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // Skipping straight from OUTBOUND -> COMPLETED on a round trip must fail
+  await assertFails(
+    driverDb.collection("rides").doc(rideId).update({
+      status: "COMPLETED",
+      updatedAt: pastDate(600),
+    })
+  );
+
+  // Rider and stranger cannot switch tripLeg
+  await assertFails(
+    riderDb.collection("rides").doc(rideId).update({
+      tripLeg: "RETURN",
+      updatedAt: pastDate(550),
+    })
+  );
+  await assertFails(
+    strangerDb.collection("rides").doc(rideId).update({
+      tripLeg: "RETURN",
+      updatedAt: pastDate(550),
+    })
+  );
+
+  // Assigned driver transitions OUTBOUND -> RETURN while staying IN_PROGRESS
+  await assertSucceeds(
+    driverDb.collection("rides").doc(rideId).update({
+      tripLeg: "RETURN",
+      driverLat: 30.1445,
+      driverLng: 31.6399,
+      driverBearing: 225,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Driver cannot flip RETURN back to OUTBOUND
+  await assertFails(
+    driverDb.collection("rides").doc(rideId).update({
+      tripLeg: "OUTBOUND",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Now on RETURN leg, driver can complete the round trip
+  await assertSucceeds(
+    driverDb.collection("rides").doc(rideId).update({
+      status: "COMPLETED",
+      driverLat: 30.1656,
+      driverLng: 31.5511,
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+
 

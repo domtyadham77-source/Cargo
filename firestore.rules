@@ -189,6 +189,8 @@ service cloud.firestore {
              (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 120)) &&
              (!('hiddenByRider' in data) || data.hiddenByRider is bool) &&
              (!('hiddenByDriver' in data) || data.hiddenByDriver is bool) &&
+             (!('roundTrip' in data) || data.roundTrip is bool) &&
+             (!('tripLeg' in data) || data.tripLeg in ['OUTBOUND', 'RETURN']) &&
              isValidTimestampPast(data.createdAt) &&
              isValidTimestampPast(data.updatedAt);
     }
@@ -215,7 +217,16 @@ service cloud.firestore {
       let isAssigned = ('driverId' in before) && before.driverId == uid;
       return (before.status == 'OPEN' && !('driverId' in before) && after.status == 'MATCHED' && after.driverId == uid && after.agreedFare == before.riderOfferFare && changed.hasOnly(['status', 'driverId', 'driverName', 'driverPhotoUrl', 'driverPhone', 'driverWalletNumber', 'vehicleSummary', 'driverVehicleColor', 'vehiclePlate', 'driverVehiclePhotoData', 'driverRatingAvg', 'driverRatingCount', 'driverTripsCount', 'agreedFare', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
              (isAssigned && (
-               (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && isValidDriverStatusTransition(before.status, after.status) && changed.hasOnly(['status', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
+               (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] &&
+                isValidDriverStatusTransition(before.status, after.status) &&
+                !(before.get('roundTrip', false) == true && before.get('tripLeg', 'OUTBOUND') == 'OUTBOUND' && after.status == 'COMPLETED') &&
+                changed.hasOnly(['status', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
+               (before.status == 'IN_PROGRESS' &&
+                before.get('roundTrip', false) == true &&
+                before.get('tripLeg', 'OUTBOUND') == 'OUTBOUND' &&
+                after.status == 'IN_PROGRESS' &&
+                after.get('tripLeg', '') == 'RETURN' &&
+                changed.hasOnly(['tripLeg', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
                (before.status in ['MATCHED', 'ARRIVED'] && after.status == 'CANCELLED' && (!('cancelledById' in after) || after.cancelledById == uid) && changed.hasOnly(['status', 'cancelReason', 'cancelledByName', 'cancelledByRole', 'cancelledById', 'updatedAt'])) ||
                (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
                (before.status == 'COMPLETED' && (!('driverRated' in before) || before.driverRated == false) && after.driverRated == true && changed.hasOnly(['driverRated', 'updatedAt'])) ||
@@ -225,7 +236,7 @@ service cloud.firestore {
 
     function isValidRideUpdateAction(after, before, uid) {
       let changed = after.diff(before).affectedKeys();
-      return !changed.hasAny(['riderId', 'createdAt', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffLat', 'dropoffLng', 'pickupName', 'dropoffName', 'distanceKm', 'etaMinutes', 'suggestedFare', 'vehicleType', 'paymentMethod']) && (
+      return !changed.hasAny(['riderId', 'createdAt', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffLat', 'dropoffLng', 'pickupName', 'dropoffName', 'distanceKm', 'etaMinutes', 'suggestedFare', 'vehicleType', 'paymentMethod', 'roundTrip']) && (
         (before.riderId == uid && isValidRiderRideAction(after, before, changed, uid)) ||
         (before.riderId != uid && isValidDriverRideAction(after, before, changed, uid))
       );
@@ -373,7 +384,8 @@ service cloud.firestore {
                        incoming().status == 'OPEN' &&
                        !('driverId' in incoming()) &&
                        incoming().keys().hasAll(['riderId', 'riderName', 'status', 'pickupName', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffName', 'dropoffLat', 'dropoffLng', 'distanceKm', 'etaMinutes', 'suggestedFare', 'riderOfferFare', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['riderId', 'riderName', 'riderPhotoUrl', 'status', 'vehicleType', 'paymentMethod', 'pickupName', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffName', 'dropoffLat', 'dropoffLng', 'distanceKm', 'etaMinutes', 'suggestedFare', 'riderOfferFare', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['riderId', 'riderName', 'riderPhotoUrl', 'status', 'vehicleType', 'paymentMethod', 'pickupName', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffName', 'dropoffLat', 'dropoffLng', 'distanceKm', 'etaMinutes', 'suggestedFare', 'riderOfferFare', 'note', 'roundTrip', 'tripLeg', 'createdAt', 'updatedAt']) &&
+                       (!('tripLeg' in incoming()) || incoming().tripLeg == 'OUTBOUND') &&
                        isValidRide(incoming()) &&
                        isWithinServiceArea(incoming().pickupLat, incoming().pickupLng) &&
                        isWithinServiceArea(incoming().dropoffLat, incoming().dropoffLng);

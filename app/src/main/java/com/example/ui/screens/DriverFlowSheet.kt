@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -504,6 +505,13 @@ private fun DriverRadarRideCard(
                             containerColor = CoalElevated,
                             contentColor = EmberOrangeGlow
                         )
+                        if (ride.roundTrip) {
+                            StatusPill(
+                                text = if (isAr) "ذهاب وعودة" else "Round Trip",
+                                containerColor = EmberOrangeContainer,
+                                contentColor = EmberOrangeGlow
+                            )
+                        }
                     }
                     Text(
                         text = if (isAr) "المقترح ${"%.0f".format(ride.suggestedFare)} $currencyLabel"
@@ -677,11 +685,17 @@ private fun DriverActiveTripCard(
     val actionLabel = when (ride.statusEnum) {
         RideStatus.MATCHED -> if (isAr) "وصلت لمكان الركوب" else "Arrived at Pickup"
         RideStatus.ARRIVED -> if (isAr) "ابدأ الرحلة" else "Start Ride"
-        RideStatus.IN_PROGRESS -> if (isAr) "إنهاء الرحلة" else "Complete Ride"
+        RideStatus.IN_PROGRESS -> when {
+            ride.roundTrip && !ride.isReturnLeg ->
+                if (isAr) "وصلت الوجهة — ابدأ العودة" else "Reached Dropoff — Start Return"
+            ride.isReturnLeg ->
+                if (isAr) "إنهاء رحلة الذهاب والعودة" else "Complete Round Trip"
+            else -> if (isAr) "إنهاء الرحلة" else "Complete Ride"
+        }
         else -> "Done"
     }
-    val navLat = if (ride.statusEnum == RideStatus.MATCHED) ride.pickupLat else ride.dropoffLat
-    val navLng = if (ride.statusEnum == RideStatus.MATCHED) ride.pickupLng else ride.dropoffLng
+    val navLat = if (ride.statusEnum == RideStatus.MATCHED || ride.isReturnLeg) ride.pickupLat else ride.dropoffLat
+    val navLng = if (ride.statusEnum == RideStatus.MATCHED || ride.isReturnLeg) ride.pickupLng else ride.dropoffLng
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -695,11 +709,27 @@ private fun DriverActiveTripCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusPill(
-                    text = ride.statusEnum.label,
-                    containerColor = if (ride.statusEnum == RideStatus.IN_PROGRESS) SignalGreenContainer else EmberOrangeContainer,
-                    contentColor = if (ride.statusEnum == RideStatus.IN_PROGRESS) SignalGreen else EmberOrangeGlow
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = ride.statusEnum.label,
+                        containerColor = if (ride.statusEnum == RideStatus.IN_PROGRESS) SignalGreenContainer else EmberOrangeContainer,
+                        contentColor = if (ride.statusEnum == RideStatus.IN_PROGRESS) SignalGreen else EmberOrangeGlow
+                    )
+                    if (ride.roundTrip) {
+                        StatusPill(
+                            text = if (ride.isReturnLeg) {
+                                if (isAr) "العودة" else "Return"
+                            } else {
+                                if (isAr) "ذهاب وعودة" else "Round Trip"
+                            },
+                            containerColor = EmberOrangeContainer,
+                            contentColor = EmberOrangeGlow
+                        )
+                    }
+                }
                 Text(
                     text = "${"%.0f".format(ride.displayFare)} $currencyLabel",
                     style = MaterialTheme.typography.headlineMedium,
@@ -753,18 +783,40 @@ private fun DriverActiveTripCard(
             }
 
             RouteSummaryBlock(
-                pickupName = ride.pickupName,
-                dropoffName = ride.dropoffName,
+                pickupName = if (ride.isReturnLeg) ride.dropoffName else ride.pickupName,
+                dropoffName = if (ride.isReturnLeg) ride.pickupName else ride.dropoffName,
                 distanceKm = ride.distanceKm,
                 etaMinutes = ride.etaMinutes.toInt()
             )
 
             PaymentMethodBadge(paymentMethod = ride.paymentMethodEnum, isAr = isAr)
 
+            if (ride.roundTrip) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Repeat, contentDescription = null, tint = EmberOrangeGlow, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (ride.isReturnLeg) {
+                            if (isAr) "رحلة العودة الآن إلى ${ride.pickupName}"
+                            else "Return leg now to ${ride.pickupName}"
+                        } else {
+                            if (isAr) "بعد الوصول إلى ${ride.dropoffName} ستتحدد العودة تلقائياً"
+                            else "After ${ride.dropoffName}, return leg routes back to pickup"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmberOrangeGlow,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             EmberPrimaryButton(
                 text = actionLabel,
                 loading = isBusy,
-                containerColor = if (ride.statusEnum == RideStatus.IN_PROGRESS) SignalGreen else EmberOrange,
+                containerColor = if (ride.statusEnum == RideStatus.IN_PROGRESS && (!ride.roundTrip || ride.isReturnLeg)) SignalGreen else EmberOrange,
                 testTag = "driver_advance_status_button",
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onAdvance

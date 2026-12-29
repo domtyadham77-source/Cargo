@@ -5,7 +5,13 @@ import {
   setPersistence,
   type Auth,
 } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
 
 export const DEFAULT_PROJECT_ID = 'gen-lang-client-0890888981';
@@ -50,9 +56,21 @@ if (isFirebaseConfigured) {
   void setPersistence(authInstance, browserLocalPersistence).catch(() => {
     // Fallback to default persistence if restricted (e.g. private browsing)
   });
-  dbInstance = FIRESTORE_DATABASE_ID
-    ? getFirestore(appInstance, FIRESTORE_DATABASE_ID)
-    : getFirestore(appInstance);
+  try {
+    const cacheSettings = {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    };
+    dbInstance = FIRESTORE_DATABASE_ID
+      ? initializeFirestore(appInstance, cacheSettings, FIRESTORE_DATABASE_ID)
+      : initializeFirestore(appInstance, cacheSettings);
+  } catch {
+    // Fallback to default in-memory Firestore if IndexedDB is blocked (e.g. strict private mode)
+    dbInstance = FIRESTORE_DATABASE_ID
+      ? getFirestore(appInstance, FIRESTORE_DATABASE_ID)
+      : getFirestore(appInstance);
+  }
 }
 
 export const firebaseApp = appInstance;

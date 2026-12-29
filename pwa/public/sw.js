@@ -1,6 +1,8 @@
-/* Cargo PWA Service Worker — Versioned Caching, Safe Migration & Offline Fallback */
-const CACHE_VERSION = "cargo-pwa-v1.3.0";
+/* Cargo PWA Service Worker — Versioned Caching, Low-Data Tile Cache & Offline Fallback */
+const CACHE_VERSION = "cargo-pwa-v1.4.0";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
+const TILE_CACHE = "cargo-pwa-tiles-v1";
+const MAX_TILE_CACHE_ENTRIES = 220;
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [
@@ -23,8 +25,21 @@ const BYPASS_HOSTS = [
   "routing.openstreetmap.de",
   "photon.komoot.io",
   "nominatim.openstreetmap.org",
-  "tiles.openfreemap.org",
 ];
+
+const TILE_HOSTS = ["tiles.openfreemap.org"];
+
+async function trimCache(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const excess = keys.length - maxEntries;
+    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+  } catch {
+    // Ignore storage quota cleanup errors
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -43,7 +58,12 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("cargo-pwa-") && key !== STATIC_CACHE)
+            .filter(
+              (key) =>
+                key.startsWith("cargo-pwa-") &&
+                key !== STATIC_CACHE &&
+                key !== TILE_CACHE
+            )
             .map((key) => caches.delete(key))
         )
       )
@@ -77,6 +97,23 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Bounded cache-first for OpenFreeMap vector tiles, sprites & glyphs (major mobile data savings).
+  if (TILE_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`))) {
+    event.respondWith(
+      caches.open(TILE_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res && (res.status === 200 || res.type === "opaque")) {
+          cache.put(req, res.clone());
+          trimCache(TILE_CACHE, MAX_TILE_CACHE_ENTRIES);
+        }
+        return res;
+      })
+    );
+    return;
+  }
+
   // Navigation requests: network-first so updated HTML/assets are never mixed with stale versions.
   if (req.mode === "navigate") {
     event.respondWith(
@@ -90,9 +127,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Same-origin static versioned assets: cache-first with safe background refresh for non-hashed icons.
+  // Same-origin static assets: pure cache-first (CACHE_VERSION handles updates cleanly with zero wasted data).
   if (url.origin === self.location.origin) {
-    if (url.pathname.startsWith("/assets/")) {
+    if (
+      url.pathname.startsWith("/assets/") ||
+      url.pathname.startsWith("/icons/") ||
+      url.pathname === "/manifest.webmanifest" ||
+      url.pathname === OFFLINE_URL
+    ) {
       event.respondWith(
         caches.match(req).then((cached) => {
           if (cached) return cached;
@@ -103,26 +145,6 @@ self.addEventListener("fetch", (event) => {
             }
             return res;
           });
-        })
-      );
-      return;
-    }
-
-    if (
-      url.pathname.startsWith("/icons/") ||
-      url.pathname === "/manifest.webmanifest" ||
-      url.pathname === OFFLINE_URL
-    ) {
-      event.respondWith(
-        caches.open(STATIC_CACHE).then(async (cache) => {
-          const cached = await cache.match(req);
-          const networkPromise = fetch(req)
-            .then((res) => {
-              if (res && res.status === 200) cache.put(req, res.clone());
-              return res;
-            })
-            .catch(() => cached);
-          return cached || networkPromise;
         })
       );
     }

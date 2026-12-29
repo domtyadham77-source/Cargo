@@ -466,6 +466,7 @@ fun LiveOsmMap(
             }
             mlMap.setMinZoomPreference(10.5)
             mlMap.setMaxZoomPreference(19.5)
+            mlMap.setPrefetchZoomDelta(0)
             mlMap.setLatLngBoundsForCameraTarget(
                 MlLatLngBounds.from(
                     ServiceArea.MAP_SCROLL_MAX_LAT,

@@ -2,11 +2,11 @@ export const ADMIN_EMAIL = 'domtyadham77@gmail.com';
 export const ADMIN_SUPPORT_PHONE = '01031730512';
 export const OFFER_DURATION_MS = 30_000;
 export const PWA_APP_VERSION =
-  typeof __CARGO_APP_VERSION__ !== 'undefined' ? __CARGO_APP_VERSION__ : '1.3.0';
+  typeof __CARGO_APP_VERSION__ !== 'undefined' ? __CARGO_APP_VERSION__ : '1.4.0';
 export const PWA_BUILD_TIME =
   typeof __CARGO_BUILD_TIME__ !== 'undefined' ? __CARGO_BUILD_TIME__ : '';
 
-export const PWA_VERSION_CODE = 4;
+export const PWA_VERSION_CODE = 5;
 
 export type UserRole = 'RIDER' | 'DRIVER';
 export type VehicleType = 'CAR' | 'MOTORCYCLE';
@@ -133,6 +133,8 @@ export interface Ride {
   lastMessageSenderId: string;
   hiddenByRider: boolean;
   hiddenByDriver: boolean;
+  roundTrip: boolean;
+  tripLeg: 'OUTBOUND' | 'RETURN';
   createdAtMillis: number;
   updatedAtMillis: number;
 }
@@ -235,8 +237,8 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
 };
 
 export const DEFAULT_RELEASE_CONFIG: AppReleaseConfig = {
-  latestVersionCode: 4,
-  latestVersionName: '1.3',
+  latestVersionCode: 5,
+  latestVersionName: '1.4',
   minSupportedVersionCode: 1,
   updateUrl: '',
   releaseNotes: '',

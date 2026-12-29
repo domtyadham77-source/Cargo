@@ -90,6 +90,8 @@ object RoutingAndGeocoding {
     @Volatile
     private var lastNominatimCallMs: Long = 0L
 
+    private val inFlightRoutes = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<RouteResult>>()
+
     private val valhallaProvider = object : RoutingProvider {
         override suspend fun route(from: LatLng, to: LatLng, vehicleType: VehicleType): RouteResult? =
             queryValhalla(from, to, vehicleType)
@@ -99,8 +101,8 @@ object RoutingAndGeocoding {
         override suspend fun route(from: LatLng, to: LatLng, vehicleType: VehicleType): RouteResult? {
             val coords = String.format(Locale.US, "%.6f,%.6f;%.6f,%.6f", from.lng, from.lat, to.lng, to.lat)
             val endpoints = listOf(
-                "${GeoEndpointConfig.osrmPrimaryBaseUrl}/$coords?alternatives=true&overview=full&geometries=geojson&steps=false",
-                "${GeoEndpointConfig.osrmMirrorBaseUrl}/$coords?alternatives=true&overview=full&geometries=geojson&steps=false"
+                "${GeoEndpointConfig.osrmPrimaryBaseUrl}/$coords?alternatives=true&overview=simplified&geometries=geojson&steps=false",
+                "${GeoEndpointConfig.osrmMirrorBaseUrl}/$coords?alternatives=true&overview=simplified&geometries=geojson&steps=false"
             )
             for (endpoint in endpoints) {
                 val res = queryOsrmEndpoint(endpoint, from, to)
@@ -152,17 +154,39 @@ object RoutingAndGeocoding {
             routeCache[cacheKey]?.let { return@withContext it }
         }
 
-        val providers = listOf(valhallaProvider, osrmProvider)
-        for (provider in providers) {
-            val result = provider.route(from, to, vehicleType)
-            if (result != null) {
-                synchronized(routeCache) {
-                    routeCache[cacheKey] = result
-                }
-                return@withContext result
-            }
+        val existing = inFlightRoutes[cacheKey]
+        if (existing != null) {
+            return@withContext existing.await()
         }
-        fallback
+
+        val deferred = kotlinx.coroutines.CompletableDeferred<RouteResult>()
+        val winner = inFlightRoutes.putIfAbsent(cacheKey, deferred)
+        if (winner != null) {
+            return@withContext winner.await()
+        }
+
+        try {
+            val providers = listOf(valhallaProvider, osrmProvider)
+            var resolved: RouteResult? = null
+            for (provider in providers) {
+                val result = provider.route(from, to, vehicleType)
+                if (result != null) {
+                    synchronized(routeCache) {
+                        routeCache[cacheKey] = result
+                    }
+                    resolved = result
+                    break
+                }
+            }
+            val finalResult = resolved ?: fallback
+            deferred.complete(finalResult)
+            finalResult
+        } catch (t: Throwable) {
+            deferred.complete(fallback)
+            throw t
+        } finally {
+            inFlightRoutes.remove(cacheKey, deferred)
+        }
     }
 
     private fun queryValhalla(from: LatLng, to: LatLng, vehicleType: VehicleType): RouteResult? {

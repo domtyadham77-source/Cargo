@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
@@ -151,6 +152,7 @@ import com.example.ui.theme.SignalRedContainer
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.CargoHapticType
 import com.example.ui.theme.pressBounce
+import com.example.ui.theme.rememberCargoHaptics
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -186,6 +188,7 @@ fun RiderFlowSheet(
     onUseCurrentLocationAsWork: () -> Unit = {},
     onAdjustDraftFare: (Double) -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit = {},
+    onToggleRoundTrip: (Boolean) -> Unit = {},
     onUpdateDraftNote: (String) -> Unit,
     nearestCarEtaMin: Int? = null,
     nearestMotoEtaMin: Int? = null,
@@ -264,6 +267,7 @@ fun RiderFlowSheet(
                 onSelectPaymentMethod = onSelectPaymentMethod,
                 onAdjustFare = onAdjustDraftFare,
                 onToggleAutoAccept = onToggleAutoAccept,
+                onToggleRoundTrip = onToggleRoundTrip,
                 onUpdateNote = onUpdateDraftNote,
                 onOpenDropoff = { pickingDropoff = true },
                 onPickDropoffOnMap = { onPickOnMap(MapPickTarget.DROPOFF) },
@@ -277,11 +281,12 @@ fun RiderFlowSheet(
                     activeRide.dropoffLat,
                     activeRide.dropoffLng
                 )
+                val fareMult = if (activeRide.roundTrip) 2.0 else 1.0
                 RiderBiddingContent(
                     ride = activeRide,
                     currencyLabel = draft.pricing.currencyLabel,
-                    minAllowedFare = draft.pricing.minFareFor(activeRide.vehicleTypeEnum, insideMostakbal),
-                    maxAllowedFare = draft.pricing.maxFareFor(activeRide.vehicleTypeEnum, insideMostakbal),
+                    minAllowedFare = draft.pricing.minFareFor(activeRide.vehicleTypeEnum, insideMostakbal) * fareMult,
+                    maxAllowedFare = draft.pricing.maxFareFor(activeRide.vehicleTypeEnum, insideMostakbal) * fareMult,
                     nearbyDriverCount = nearbyDriverCount,
                     offers = offers,
                     offerSort = offerSort,
@@ -476,6 +481,7 @@ private fun RiderPlanContent(
     onSelectPaymentMethod: (PaymentMethod) -> Unit,
     onAdjustFare: (Double) -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onToggleRoundTrip: (Boolean) -> Unit,
     onUpdateNote: (String) -> Unit,
     onOpenDropoff: () -> Unit,
     onPickDropoffOnMap: () -> Unit,
@@ -484,6 +490,7 @@ private fun RiderPlanContent(
     val isAr = LocalAppLanguage.current.isRtl
     val cur = draft.pricing.currencyLabel
     val hasDropoff = draft.dropoff != null
+    val haptics = rememberCargoHaptics()
     var showPaymentPicker by remember { mutableStateOf(false) }
 
     if (!hasDropoff) {
@@ -658,6 +665,78 @@ private fun RiderPlanContent(
                         )
                     }
                 }
+            }
+        }
+
+        // Round Trip (ذهاب وعودة) Switch Row
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (draft.roundTrip) EmberOrangeContainer.copy(alpha = 0.52f) else CoalElevated.copy(alpha = 0.6f),
+            border = BorderStroke(
+                width = if (draft.roundTrip) 1.2.dp else 1.dp,
+                color = if (draft.roundTrip) EmberOrange.copy(alpha = 0.72f) else CoalBorder
+            ),
+            onClick = {
+                haptics.perform(CargoHapticType.TOGGLE)
+                onToggleRoundTrip(!draft.roundTrip)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("round_trip_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Repeat,
+                        contentDescription = null,
+                        tint = if (draft.roundTrip) EmberOrangeGlow else TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = if (isAr) "رحلة ذهاب وعودة" else "Round trip",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isAr) "تروح وترجع لنفس مكان الركوب · السعر ×2"
+                            else "Return to pickup spot · Fare ×2",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (draft.roundTrip) EmberOrangeGlow else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Switch(
+                    checked = draft.roundTrip,
+                    onCheckedChange = {
+                        haptics.perform(CargoHapticType.TOGGLE)
+                        onToggleRoundTrip(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = EmberOrange,
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = CoalElevated,
+                        uncheckedBorderColor = CoalBorder
+                    ),
+                    modifier = Modifier.testTag("round_trip_switch")
+                )
             }
         }
 
@@ -1539,11 +1618,20 @@ private fun RiderBiddingContent(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                StatusPill(
-                    text = timerText,
-                    containerColor = CoalElevated,
-                    contentColor = if (offers.isNotEmpty()) SignalGreen else EmberOrangeGlow
-                )
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusPill(
+                        text = timerText,
+                        containerColor = CoalElevated,
+                        contentColor = if (offers.isNotEmpty()) SignalGreen else EmberOrangeGlow
+                    )
+                    if (ride.roundTrip) {
+                        StatusPill(
+                            text = if (isAr) "ذهاب وعودة ×2" else "Round Trip ×2",
+                            containerColor = EmberOrangeContainer,
+                            contentColor = EmberOrangeGlow
+                        )
+                    }
+                }
             }
 
             // Lightweight linear search progress bar (static subtle bar in Battery Saver / Reduce Motion)
@@ -2326,7 +2414,11 @@ private fun RiderActiveTripContent(
     val headerText = when (ride.statusEnum) {
         RideStatus.MATCHED -> if (isAr) "سواقك في الطريق" else "Captain on the way"
         RideStatus.ARRIVED -> if (isAr) "سواقك وصل" else "Captain has arrived"
-        RideStatus.IN_PROGRESS -> if (isAr) "أنت في الطريق للوجهة" else "Trip in progress"
+        RideStatus.IN_PROGRESS -> if (ride.isReturnLeg) {
+            if (isAr) "في رحلة العودة لنقطة البداية" else "Returning to pickup"
+        } else {
+            if (isAr) "أنت في الطريق للوجهة" else "Trip in progress"
+        }
         else -> ride.statusEnum.label
     }
     val subtitleText = when {
@@ -2336,6 +2428,7 @@ private fun RiderActiveTripContent(
             if (isAr) "مستنيك عند ${ride.pickupName}" else "Waiting at ${ride.pickupName}"
         ride.statusEnum == RideStatus.MATCHED ->
             if (isAr) "هيوصل لك قريب" else "Heading to pickup"
+        ride.isReturnLeg -> "${ride.dropoffName} → ${ride.pickupName}"
         else -> "${ride.pickupName} → ${ride.dropoffName}"
     }
 
@@ -2382,6 +2475,42 @@ private fun RiderActiveTripContent(
             }
 
             TripStatusStepper(ride.statusEnum)
+
+            if (ride.roundTrip) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmberOrangeContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Repeat,
+                            contentDescription = null,
+                            tint = EmberOrangeGlow,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (ride.isReturnLeg) {
+                                if (isAr) "رحلة ذهاب وعودة · راجع إلى ${ride.pickupName}"
+                                else "Round trip · Returning to ${ride.pickupName}"
+                            } else {
+                                if (isAr) "رحلة ذهاب وعودة · المرحلة الأولى (ذهاب)"
+                                else "Round trip · Outbound leg"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmberOrangeGlow,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
 
             val context = LocalContext.current
             val clipboard = LocalClipboardManager.current

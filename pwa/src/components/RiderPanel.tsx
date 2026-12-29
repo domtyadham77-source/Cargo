@@ -9,6 +9,7 @@ import {
   Navigation,
   Phone,
   Plus,
+  Repeat,
   Search,
   ShieldCheck,
   Star,
@@ -64,6 +65,8 @@ interface RiderPanelProps {
   suggestedFare: number;
   vehicleType: VehicleType;
   onVehicleTypeChange: (v: VehicleType) => void;
+  roundTrip: boolean;
+  onRoundTripChange: (enabled: boolean) => void;
   onSelectPickup: (p: CityPlace) => void;
   onSelectDropoff: (p: CityPlace) => void;
   onStartMapPick: (target: 'pickup' | 'dropoff') => void;
@@ -88,6 +91,8 @@ export function RiderPanel({
   suggestedFare,
   vehicleType,
   onVehicleTypeChange,
+  roundTrip,
+  onRoundTripChange,
   onSelectPickup,
   onSelectDropoff,
   onStartMapPick,
@@ -125,8 +130,11 @@ export function RiderPanel({
           { lat: dropoff.lat, lng: dropoff.lng },
         )
       : false;
-  const minF = minFareFor(pricing, vehicleType, insideMostakbal);
-  const maxF = maxFareFor(pricing, vehicleType, insideMostakbal);
+  const tripMult = roundTrip ? 2 : 1;
+  const displayDistanceKm = routeDistanceKm * tripMult;
+  const displayEtaMinutes = routeEtaMinutes * tripMult;
+  const minF = minFareFor(pricing, vehicleType, insideMostakbal) * tripMult;
+  const maxF = maxFareFor(pricing, vehicleType, insideMostakbal) * tripMult;
 
   useEffect(() => {
     if (!fareDirty && suggestedFare > 0) {
@@ -136,7 +144,7 @@ export function RiderPanel({
 
   useEffect(() => {
     setFareDirty(false);
-  }, [pickup?.id, dropoff?.id, vehicleType]);
+  }, [pickup?.id, dropoff?.id, vehicleType, roundTrip]);
 
   useEffect(() => {
     setOptimisticFare(null);
@@ -156,7 +164,7 @@ export function RiderPanel({
         setSearchResults(results);
         setSearchingPlaces(false);
       }
-    }, 220);
+    }, 380);
     return () => {
       active = false;
       window.clearTimeout(id);
@@ -218,15 +226,24 @@ export function RiderPanel({
         dropoffName: dropoff.name,
         dropoffLat: dropoff.lat,
         dropoffLng: dropoff.lng,
-        distanceKm: routeDistanceKm || 1,
-        etaMinutes: routeEtaMinutes || 5,
+        distanceKm: displayDistanceKm || tripMult,
+        etaMinutes: displayEtaMinutes || 5 * tripMult,
         suggestedFare: suggestedFare || fare,
         riderOfferFare: Math.min(maxF, Math.max(minF, fare)),
         vehicleType,
         paymentMethod,
         note,
+        roundTrip,
       });
-      onNotify(isAr ? 'تم نشر طلبك للكباتن القريبين!' : 'Ride request broadcast to nearby captains!');
+      onNotify(
+        roundTrip
+          ? isAr
+            ? 'تم نشر طلب ذهاب وعودة للكباتن القريبين!'
+            : 'Round trip broadcast to nearby captains!'
+          : isAr
+            ? 'تم نشر طلبك للكباتن القريبين!'
+            : 'Ride request broadcast to nearby captains!',
+      );
     } catch (err) {
       const msg = (err as Error).message;
       if (msg === 'OUTSIDE_SERVICE_AREA') {
@@ -398,12 +415,38 @@ export function RiderPanel({
             </button>
           </div>
 
+          {/* Round Trip toggle */}
+          <button
+            type="button"
+            className={`chip ${roundTrip ? 'active' : ''}`}
+            onClick={() => {
+              haptics.toggle();
+              onRoundTripChange(!roundTrip);
+            }}
+            style={{
+              width: '100%',
+              minHeight: 48,
+              justifyContent: 'space-between',
+              paddingInline: 12,
+            }}
+            aria-pressed={roundTrip}
+          >
+            <span className="row" style={{ gap: 8 }}>
+              <Repeat size={17} />
+              <span>{isAr ? 'رحلة ذهاب وعودة' : 'Round trip'}</span>
+            </span>
+            <span className="small" style={{ fontWeight: 800 }}>
+              {roundTrip ? (isAr ? 'مفعّل · السعر ×2' : 'ON · Fare ×2') : isAr ? 'السعر ×2' : 'Fare ×2'}
+            </span>
+          </button>
+
           {/* Fare stepper */}
           {pickup && dropoff && (
             <div className="card stack" style={{ gap: 10 }}>
               <div className="row-between small muted">
                 <span>
-                  {routeDistanceKm.toFixed(1)} km · ~{routeEtaMinutes} min
+                  {displayDistanceKm.toFixed(1)} km · ~{displayEtaMinutes} min
+                  {roundTrip ? (isAr ? ' (ذهاب وعودة)' : ' (RT)') : ''}
                 </span>
                 <span>
                   {isAr ? 'المقترح:' : 'Suggested:'} {suggestedFare} {pricing.currencyLabel}
@@ -485,7 +528,14 @@ export function RiderPanel({
       ) : activeRide.status === 'OPEN' ? (
         <div className="stack" style={{ gap: 12 }}>
           <div className="row-between">
-            <span className="pill amber">{isAr ? 'جاري البحث عن كباتن' : 'Finding captains'}</span>
+            <div className="row" style={{ gap: 6 }}>
+              <span className="pill amber">{isAr ? 'جاري البحث عن كباتن' : 'Finding captains'}</span>
+              {activeRide.roundTrip && (
+                <span className="pill">
+                  <Repeat size={12} /> {isAr ? 'ذهاب وعودة ×2' : 'Round Trip ×2'}
+                </span>
+              )}
+            </div>
             <span className="small muted">
               {Math.floor(searchElapsedSec / 60)}:{String(searchElapsedSec % 60).padStart(2, '0')}
             </span>
@@ -558,21 +608,42 @@ export function RiderPanel({
       ) : (
         <div className="stack" style={{ gap: 12 }}>
           <div className="row-between">
-            <span
-              className={`pill ${
-                activeRide.status === 'COMPLETED'
-                  ? 'green'
-                  : activeRide.status === 'ARRIVED'
-                    ? 'amber'
-                    : 'green'
-              }`}
-            >
-              {statusLabel(activeRide.status, lang)}
-            </span>
+            <div className="row" style={{ gap: 6 }}>
+              <span
+                className={`pill ${
+                  activeRide.status === 'COMPLETED'
+                    ? 'green'
+                    : activeRide.status === 'ARRIVED'
+                      ? 'amber'
+                      : 'green'
+                }`}
+              >
+                {statusLabel(activeRide.status, lang)}
+              </span>
+              {activeRide.roundTrip && (
+                <span className="pill amber">
+                  <Repeat size={12} />{' '}
+                  {activeRide.tripLeg === 'RETURN'
+                    ? isAr
+                      ? 'رحلة العودة'
+                      : 'Return leg'
+                    : isAr
+                      ? 'ذهاب وعودة'
+                      : 'Round Trip'}
+                </span>
+              )}
+            </div>
             <span style={{ fontWeight: 900, fontSize: 18 }}>
               {displayFare(activeRide)} {pricing.currencyLabel}
             </span>
           </div>
+          {activeRide.roundTrip && (
+            <div className="small muted">
+              {activeRide.tripLeg === 'RETURN'
+                ? `${activeRide.dropoffName} → ${activeRide.pickupName}`
+                : `${activeRide.pickupName} → ${activeRide.dropoffName} → ${activeRide.pickupName}`}
+            </div>
+          )}
 
           <div className="card stack" style={{ gap: 8 }}>
             <div className="row-between">

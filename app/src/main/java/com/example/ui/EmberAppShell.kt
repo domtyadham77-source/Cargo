@@ -1383,6 +1383,7 @@ fun EmberAppShell(
                                     onUseCurrentLocationAsWork = { viewModel.useCurrentLocationAsSavedPlace(isHome = false, languageCode = appLanguage.code) },
                                     onAdjustDraftFare = viewModel::adjustDraftFare,
                                     onToggleAutoAccept = viewModel::toggleAutoAcceptOffer,
+                                    onToggleRoundTrip = viewModel::toggleRoundTrip,
                                     onUpdateDraftNote = viewModel::updateDraftNote,
                                     nearestCarEtaMin = nearestPickupEtaByVehicle.first,
                                     nearestMotoEtaMin = nearestPickupEtaByVehicle.second,

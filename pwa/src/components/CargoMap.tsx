@@ -124,6 +124,8 @@ export function CargoMap({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    const isSaveData = Boolean(navConn?.saveData);
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: currentStyleRef.current,
@@ -134,6 +136,11 @@ export function CargoMap({
         [MAP_SCROLL_MAX_LNG, MAP_SCROLL_MAX_LAT],
       ],
       attributionControl: { compact: true },
+      maxTileCacheSize: 120,
+      refreshExpiredTiles: false,
+      collectResourceTiming: false,
+      fadeDuration: 0,
+      pixelRatio: isSaveData ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     });
     mapRef.current = map;
 
