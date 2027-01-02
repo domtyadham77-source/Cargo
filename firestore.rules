@@ -62,6 +62,32 @@ service cloud.firestore {
       return !('vehicleType' in data) || data.vehicleType in ['CAR', 'MOTORCYCLE'];
     }
 
+    // Backend enforcement: block banned or disabled accounts from creating content/actions
+    function isNotBannedOrDisabled() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isAdmin() || !exists(userPath) || (
+        get(userPath).data.get('accountDisabled', false) == false &&
+        get(userPath).data.get('bannedUntilMillis', 0) <= request.time.toMillis()
+      );
+    }
+
+    function isActiveCaptainData(userData) {
+      let pricingPath = /databases/$(database)/documents/config/pricing;
+      return userData.get('accountDisabled', false) == false &&
+             userData.get('bannedUntilMillis', 0) <= request.time.toMillis() &&
+             userData.get('verificationStatus', 'NONE') == 'VERIFIED' &&
+             (userData.get('subscriptionExempt', false) == true ||
+              userData.get('subscriptionActiveUntilMillis', 0) > request.time.toMillis() ||
+              !exists(pricingPath) ||
+              get(pricingPath).data.get('enforceSubscription', true) == false);
+    }
+
+    // Backend enforcement: only active, verified, subscribed captains can go online, bid, or claim rides
+    function isVerifiedAndActiveCaptain() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isAdmin() || (exists(userPath) && isActiveCaptainData(get(userPath).data));
+    }
+
     // --- Entity Validators ---
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -202,44 +228,59 @@ service cloud.firestore {
              (prev == 'IN_PROGRESS' && next == 'COMPLETED');
     }
 
-    function isValidRiderRideAction(after, before, changed, uid) {
-      return (before.status == 'OPEN' && changed.hasOnly(['riderOfferFare', 'note', 'updatedAt'])) ||
-             (before.status in ['OPEN', 'MATCHED', 'ARRIVED'] && after.status == 'CANCELLED' && (!('cancelledById' in after) || after.cancelledById == uid) && changed.hasOnly(['status', 'cancelReason', 'cancelledByName', 'cancelledByRole', 'cancelledById', 'updatedAt'])) ||
-             (before.status == 'OPEN' && after.status == 'MATCHED' && 'driverId' in after && 'acceptedOfferId' in after && 'agreedFare' in after && changed.hasOnly(['status', 'driverId', 'driverName', 'driverPhotoUrl', 'driverPhone', 'driverWalletNumber', 'vehicleSummary', 'driverVehicleColor', 'vehiclePlate', 'driverVehiclePhotoData', 'driverRatingAvg', 'driverRatingCount', 'driverTripsCount', 'acceptedOfferId', 'agreedFare', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
-             (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
-             (before.status == 'ARRIVED' && after.riderIsComing == true && changed.hasOnly(['riderIsComing', 'updatedAt'])) ||
-             (before.status == 'COMPLETED' && (!('riderRated' in before) || before.riderRated == false) && after.riderRated == true && changed.hasOnly(['riderRated', 'updatedAt'])) ||
-             (before.status == 'COMPLETED' && !('riderRatingGiven' in before) && 'riderRatingGiven' in after && changed.hasOnly(['riderRatingGiven', 'updatedAt'])) ||
-             (before.status in ['COMPLETED', 'CANCELLED'] && after.hiddenByRider == true && changed.hasOnly(['hiddenByRider', 'updatedAt']));
+    function matchesPendingOfferData(offerData, driverId, agreedFare) {
+      return offerData.status == 'PENDING' &&
+             offerData.driverId == driverId &&
+             offerData.offerPrice == agreedFare;
+    }
+
+    function isValidAcceptedOffer(rideId, offerId, driverId, agreedFare) {
+      let offerPath = /databases/$(database)/documents/rides/$(rideId)/offers/$(offerId);
+      return exists(offerPath) && matchesPendingOfferData(get(offerPath).data, driverId, agreedFare);
+    }
+
+    function isValidRiderRideAction(after, before, changed, uid, rideId) {
+      let prev = before.status;
+      let next = after.status;
+      return (prev == next && prev == 'OPEN' && changed.hasOnly(['riderOfferFare', 'note', 'updatedAt'])) ||
+             (next == 'CANCELLED' && prev in ['OPEN', 'MATCHED', 'ARRIVED'] && (!('cancelledById' in after) || after.cancelledById == uid) && changed.hasOnly(['status', 'cancelReason', 'cancelledByName', 'cancelledByRole', 'cancelledById', 'updatedAt'])) ||
+             (prev == 'OPEN' && next == 'MATCHED' &&
+              'driverId' in after && 'acceptedOfferId' in after && 'agreedFare' in after &&
+              changed.hasOnly(['status', 'driverId', 'driverName', 'driverPhotoUrl', 'driverPhone', 'driverWalletNumber', 'vehicleSummary', 'driverVehicleColor', 'vehiclePlate', 'driverVehiclePhotoData', 'driverRatingAvg', 'driverRatingCount', 'driverTripsCount', 'acceptedOfferId', 'agreedFare', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt']) &&
+              isValidAcceptedOffer(rideId, after.acceptedOfferId, after.driverId, after.agreedFare)) ||
+             (prev == next && prev in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
+             (prev == next && prev == 'ARRIVED' && after.riderIsComing == true && changed.hasOnly(['riderIsComing', 'updatedAt'])) ||
+             (prev == next && prev == 'COMPLETED' && (!('riderRated' in before) || before.riderRated == false) && after.riderRated == true && changed.hasOnly(['riderRated', 'updatedAt'])) ||
+             (prev == next && prev == 'COMPLETED' && !('riderRatingGiven' in before) && 'riderRatingGiven' in after && changed.hasOnly(['riderRatingGiven', 'updatedAt'])) ||
+             (prev == next && prev in ['COMPLETED', 'CANCELLED'] && after.hiddenByRider == true && changed.hasOnly(['hiddenByRider', 'updatedAt']));
     }
 
     function isValidDriverRideAction(after, before, changed, uid) {
+      let prev = before.status;
+      let next = after.status;
       let isAssigned = ('driverId' in before) && before.driverId == uid;
-      return (before.status == 'OPEN' && !('driverId' in before) && after.status == 'MATCHED' && after.driverId == uid && after.agreedFare == before.riderOfferFare && changed.hasOnly(['status', 'driverId', 'driverName', 'driverPhotoUrl', 'driverPhone', 'driverWalletNumber', 'vehicleSummary', 'driverVehicleColor', 'vehiclePlate', 'driverVehiclePhotoData', 'driverRatingAvg', 'driverRatingCount', 'driverTripsCount', 'agreedFare', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
+      return (!isAssigned && prev == 'OPEN' && next == 'MATCHED' && !('driverId' in before) && after.driverId == uid && after.agreedFare == before.riderOfferFare && changed.hasOnly(['status', 'driverId', 'driverName', 'driverPhotoUrl', 'driverPhone', 'driverWalletNumber', 'vehicleSummary', 'driverVehicleColor', 'vehiclePlate', 'driverVehiclePhotoData', 'driverRatingAvg', 'driverRatingCount', 'driverTripsCount', 'agreedFare', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt']) && isVerifiedAndActiveCaptain()) ||
              (isAssigned && (
-               (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] &&
-                isValidDriverStatusTransition(before.status, after.status) &&
-                !(before.get('roundTrip', false) == true && before.get('tripLeg', 'OUTBOUND') == 'OUTBOUND' && after.status == 'COMPLETED') &&
+               (prev in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] &&
+                isValidDriverStatusTransition(prev, next) &&
+                !(before.get('roundTrip', false) == true && before.get('tripLeg', 'OUTBOUND') == 'OUTBOUND' && next == 'COMPLETED') &&
                 changed.hasOnly(['status', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
-               (before.status == 'IN_PROGRESS' &&
+               (prev == 'IN_PROGRESS' && next == 'IN_PROGRESS' &&
                 before.get('roundTrip', false) == true &&
                 before.get('tripLeg', 'OUTBOUND') == 'OUTBOUND' &&
-                after.status == 'IN_PROGRESS' &&
                 after.get('tripLeg', '') == 'RETURN' &&
                 changed.hasOnly(['tripLeg', 'driverLat', 'driverLng', 'driverBearing', 'updatedAt'])) ||
-               (before.status in ['MATCHED', 'ARRIVED'] && after.status == 'CANCELLED' && (!('cancelledById' in after) || after.cancelledById == uid) && changed.hasOnly(['status', 'cancelReason', 'cancelledByName', 'cancelledByRole', 'cancelledById', 'updatedAt'])) ||
-               (before.status in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
-               (before.status == 'COMPLETED' && (!('driverRated' in before) || before.driverRated == false) && after.driverRated == true && changed.hasOnly(['driverRated', 'updatedAt'])) ||
-               (before.status in ['COMPLETED', 'CANCELLED'] && after.hiddenByDriver == true && changed.hasOnly(['hiddenByDriver', 'updatedAt']))
+               (next == 'CANCELLED' && prev in ['MATCHED', 'ARRIVED'] && (!('cancelledById' in after) || after.cancelledById == uid) && changed.hasOnly(['status', 'cancelReason', 'cancelledByName', 'cancelledByRole', 'cancelledById', 'updatedAt'])) ||
+               (prev == next && prev in ['MATCHED', 'ARRIVED', 'IN_PROGRESS'] && 'lastMessageSenderId' in after && after.lastMessageSenderId == uid && changed.hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'updatedAt'])) ||
+               (prev == next && prev == 'COMPLETED' && (!('driverRated' in before) || before.driverRated == false) && after.driverRated == true && changed.hasOnly(['driverRated', 'updatedAt'])) ||
+               (prev == next && prev in ['COMPLETED', 'CANCELLED'] && after.hiddenByDriver == true && changed.hasOnly(['hiddenByDriver', 'updatedAt']))
              ));
     }
 
-    function isValidRideUpdateAction(after, before, uid) {
+    function isValidRideUpdateAction(after, before, uid, rideId) {
       let changed = after.diff(before).affectedKeys();
-      return !changed.hasAny(['riderId', 'createdAt', 'pickupLat', 'pickupLng', 'pickupGeohash', 'dropoffLat', 'dropoffLng', 'pickupName', 'dropoffName', 'distanceKm', 'etaMinutes', 'suggestedFare', 'vehicleType', 'paymentMethod', 'roundTrip']) && (
-        (before.riderId == uid && isValidRiderRideAction(after, before, changed, uid)) ||
-        (before.riderId != uid && isValidDriverRideAction(after, before, changed, uid))
-      );
+      return (before.riderId == uid && isValidRiderRideAction(after, before, changed, uid, rideId)) ||
+             (before.riderId != uid && isValidDriverRideAction(after, before, changed, uid));
     }
 
     function isValidOffer(data) {
@@ -316,6 +357,8 @@ service cloud.firestore {
                        (!('accountDisabled' in incoming()) || incoming().accountDisabled == false) &&
                        (!('subscriptionActiveUntilMillis' in incoming()) || incoming().subscriptionActiveUntilMillis == 0) &&
                        (!('cancellationCount' in incoming()) || incoming().cancellationCount == 0) &&
+                       incoming().ratingCount == 0 &&
+                       incoming().totalTrips == 0 &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -323,17 +366,22 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Owner updates own profile (cannot unban, self-verify, or extend subscription)
+                         // Owner updates own profile (cannot unban, self-verify, extend subscription, or inflate rating/trips)
                          (request.auth.uid == userId &&
                           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['NONE', 'PENDING_REVIEW'] || incoming().verificationStatus == existing().verificationStatus) &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['cancellationCount']) || (incoming().cancellationCount >= 1 && (!('cancellationCount' in existing()) || incoming().cancellationCount == existing().cancellationCount + 1))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'ratingAvg', 'ratingCount', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'fcmToken', 'updatedAt'])) ||
+                          (!incoming().diff(existing()).affectedKeys().hasAny(['totalTrips']) || incoming().totalTrips == existing().totalTrips + 1) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'mobileNumber', 'preferredRole', 'vehicleType', 'vehicleMakeModel', 'vehicleColor', 'vehiclePlate', 'walletNumber', 'vehiclePhotoData', 'totalTrips', 'cancellationCount', 'verificationStatus', 'docsUploadedCount', 'hasRiderAccount', 'hasCaptainAccount', 'seenNotificationIds', 'fcmToken', 'updatedAt'])) ||
                          // Admin moderates verification, bans, soft-deletes, or manages subscriptions
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bannedUntilMillis', 'banReason', 'accountDisabled', 'subscriptionActiveUntilMillis', 'subscriptionExempt', 'updatedAt'])) ||
-                         // Counterparty submits anonymous post-trip aggregate rating increment
+                         // Counterparty submits anonymous post-trip aggregate rating increment (bounded mathematically to 1..5 stars)
                          (request.auth.uid != userId &&
+                          existing().ratingCount >= 0 &&
                           incoming().ratingCount == existing().ratingCount + 1 &&
+                          incoming().ratingAvg >= 1.0 && incoming().ratingAvg <= 5.0 &&
+                          incoming().ratingAvg >= ((existing().ratingAvg * existing().ratingCount) + 1.0) / incoming().ratingCount - 0.02 &&
+                          incoming().ratingAvg <= ((existing().ratingAvg * existing().ratingCount) + 5.0) / incoming().ratingCount + 0.02 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'updatedAt']))
                        );
 
@@ -342,12 +390,13 @@ service cloud.firestore {
 
     // --- 2. Active Drivers (Geohash-Partitioned Presence Beacons) ---
     match /active_drivers/{driverId} {
-      allow get: if isSignedIn() && isValidId(driverId);
+      allow get: if isSignedIn() && isValidId(driverId) && (isAdmin() || request.auth.uid == driverId || resource.data.online == true);
       allow list: if isSignedIn() && resource.data.online == true;
 
       allow create: if isSignedIn() &&
                        isValidId(driverId) &&
                        request.auth.uid == driverId &&
+                       isVerifiedAndActiveCaptain() &&
                        incoming().driverId == request.auth.uid &&
                        incoming().keys().hasAll(['driverId', 'online', 'geohash6', 'lat', 'lng', 'bearing', 'driverName', 'vehicleSummary', 'ratingAvg', 'updatedAt']) &&
                        incoming().keys().hasOnly(['driverId', 'online', 'vehicleType', 'geohash6', 'lat', 'lng', 'bearing', 'driverName', 'vehicleSummary', 'ratingAvg', 'updatedAt']) &&
@@ -357,6 +406,7 @@ service cloud.firestore {
                        isValidId(driverId) &&
                        isValidActiveDriver(incoming()) &&
                        request.auth.uid == driverId &&
+                       (!(existing().online == false && incoming().online == true) || isVerifiedAndActiveCaptain()) &&
                        incoming().driverId == existing().driverId &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['online', 'vehicleType', 'geohash6', 'lat', 'lng', 'bearing', 'driverName', 'vehicleSummary', 'ratingAvg', 'updatedAt']);
 
@@ -380,6 +430,7 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(rideId) &&
+                       isNotBannedOrDisabled() &&
                        incoming().riderId == request.auth.uid &&
                        incoming().status == 'OPEN' &&
                        !('driverId' in incoming()) &&
@@ -392,8 +443,8 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(rideId) &&
-                       isValidRide(request.resource.data) &&
-                       isValidRideUpdateAction(request.resource.data, resource.data, request.auth.uid);
+                       isValidRideUpdateAction(request.resource.data, resource.data, request.auth.uid, rideId) &&
+                       isValidRide(request.resource.data);
 
       allow delete: if false;
 
@@ -411,8 +462,10 @@ service cloud.firestore {
                          isValidId(rideId) &&
                          isValidId(offerId) &&
                          isValidOffer(incoming()) &&
+                         isVerifiedAndActiveCaptain() &&
                          incoming().rideId == rideId &&
                          incoming().driverId == request.auth.uid &&
+                         incoming().driverId != incoming().riderId &&
                          incoming().status == 'PENDING' &&
                          incoming().keys().hasAll(['rideId', 'riderId', 'driverId', 'driverName', 'vehicleSummary', 'vehiclePlate', 'driverRating', 'offerPrice', 'etaMinutes', 'distanceToPickupKm', 'status', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['rideId', 'riderId', 'driverId', 'driverName', 'driverPhotoUrl', 'driverPhone', 'driverWalletNumber', 'vehicleType', 'vehicleSummary', 'vehicleColor', 'vehiclePlate', 'vehiclePhotoData', 'driverRating', 'driverRatingCount', 'driverTripsCount', 'offerPrice', 'etaMinutes', 'distanceToPickupKm', 'expiresAtMillis', 'status', 'createdAt', 'updatedAt']) &&
@@ -430,6 +483,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt && (
                            // Captain can refresh or re-send an offer (after expiry or decline) while ride is still OPEN
                            (existing().driverId == request.auth.uid &&
+                            isVerifiedAndActiveCaptain() &&
                             incoming().status == 'PENDING' &&
                             exists(/databases/$(database)/documents/rides/$(rideId)) &&
                             get(/databases/$(database)/documents/rides/$(rideId)).data.status == 'OPEN' &&
@@ -462,6 +516,7 @@ service cloud.firestore {
                          isValidId(rideId) &&
                          isValidId(messageId) &&
                          isValidMessage(incoming()) &&
+                         isNotBannedOrDisabled() &&
                          incoming().rideId == rideId &&
                          incoming().senderId == request.auth.uid &&
                          incoming().keys().hasAll(['rideId', 'riderId', 'driverId', 'senderId', 'senderName', 'text', 'createdAt']) &&
@@ -491,8 +546,10 @@ service cloud.firestore {
                          isValidTimestampPast(incoming().createdAt) &&
                          exists(/databases/$(database)/documents/rides/$(rideId)) &&
                          get(/databases/$(database)/documents/rides/$(rideId)).data.status == 'COMPLETED' &&
-                         (get(/databases/$(database)/documents/rides/$(rideId)).data.riderId == request.auth.uid ||
-                          get(/databases/$(database)/documents/rides/$(rideId)).data.driverId == request.auth.uid);
+                         ((get(/databases/$(database)/documents/rides/$(rideId)).data.riderId == request.auth.uid &&
+                           incoming().targetUserId == get(/databases/$(database)/documents/rides/$(rideId)).data.driverId) ||
+                          (get(/databases/$(database)/documents/rides/$(rideId)).data.driverId == request.auth.uid &&
+                           incoming().targetUserId == get(/databases/$(database)/documents/rides/$(rideId)).data.riderId));
 
         allow update, delete: if false;
       }
@@ -504,6 +561,7 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(reviewId) &&
+                       isNotBannedOrDisabled() &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'userName', 'userRole', 'stars', 'comment', 'ratedOnPlay', 'createdAt']) &&
                        incoming().keys().hasOnly(['userId', 'userName', 'userRole', 'stars', 'comment', 'ratedOnPlay', 'createdAt']) &&
@@ -554,12 +612,14 @@ service cloud.firestore {
                        (!('usedAtMillis' in incoming()) || incoming().usedAtMillis == 0) &&
                        isValidTimestampPast(incoming().createdAt);
 
-      // Single-use redemption: only flips used=false -> used=true before expiry.
+      // Single-use redemption: only flips used=false -> used=true before expiry with sane server-time bound.
       allow update: if code is string && code.size() == 15 && code.matches('^[A-Z0-9]{15}$') &&
                        existing().used == false &&
                        request.time.toMillis() < existing().expiresAtMillis &&
                        incoming().used == true &&
-                       incoming().usedAtMillis is int && incoming().usedAtMillis > 0 &&
+                       incoming().usedAtMillis is int &&
+                       incoming().usedAtMillis >= request.time.toMillis() - 300000 &&
+                       incoming().usedAtMillis <= request.time.toMillis() + 300000 &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedAtMillis']);
 
       allow delete: if isAdmin();

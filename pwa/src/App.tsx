@@ -402,13 +402,17 @@ export function App() {
     return (
       <div className="auth-page">
         <div className="stack" style={{ alignItems: 'center' }}>
-          <img
-            src="/icons/icon-192.png"
-            alt="Cargo"
-            width={56}
-            height={56}
-            style={{ borderRadius: 16 }}
-          />
+          <picture>
+            <source srcSet="/icons/icon-192.webp" type="image/webp" />
+            <img
+              src="/icons/icon-192.png"
+              alt="Cargo"
+              width={56}
+              height={56}
+              decoding="async"
+              style={{ borderRadius: 16 }}
+            />
+          </picture>
           <div className="muted small">{isAr ? 'جاري تحميل Cargo...' : 'Loading Cargo...'}</div>
         </div>
       </div>
@@ -501,13 +505,18 @@ export function App() {
     <div className="app-shell" dir={isAr ? 'rtl' : 'ltr'}>
       {/* Desktop navigation rail */}
       <aside className="nav-rail">
-        <img
-          src="/icons/icon-192.png"
-          alt="Cargo"
-          width={42}
-          height={42}
-          style={{ borderRadius: 12, marginBottom: 12 }}
-        />
+        <picture>
+          <source srcSet="/icons/icon-192.webp" type="image/webp" />
+          <img
+            src="/icons/icon-192.png"
+            alt="Cargo"
+            width={42}
+            height={42}
+            loading="lazy"
+            decoding="async"
+            style={{ borderRadius: 12, marginBottom: 12 }}
+          />
+        </picture>
         {navItems.map((item) => {
           const Icon = item.icon;
           return (

@@ -119,17 +119,19 @@ exports.onRideCreated = onDocumentCreated(
   },
   async (event) => {
     const ride = event.data?.data();
-    if (!ride || ride.status !== "OPEN") return;
+    if (!ride || ride.status !== "OPEN" || !ride.riderId) return;
 
     const rideId = event.params.rideId;
     const requestedVehicle = String(ride.vehicleType || "CAR").toUpperCase();
-    const pickup = String(ride.pickupName || "نقطة الركوب");
-    const dropoff = String(ride.dropoffName || "الوجهة");
+    const pickup = String(ride.pickupName || "نقطة الركوب").slice(0, 100);
+    const dropoff = String(ride.dropoffName || "الوجهة").slice(0, 100);
     const fare = Number(ride.riderOfferFare || 0);
-    const priceText = fare > 0 ? `${Math.round(fare)} EGP` : "";
+    const priceText = fare > 0 && fare <= 10000 ? `${Math.round(fare)} EGP` : "";
 
+    // Cap fan-out read volume to protect Firestore/FCM quotas during bursts
     const onlineSnap = await db.collection("active_drivers")
       .where("online", "==", true)
+      .limit(200)
       .get();
 
     const driverIds = [];
@@ -172,10 +174,10 @@ exports.onOfferCreated = onDocumentCreated(
     if (!offer || offer.status !== "PENDING" || !offer.riderId) return;
 
     const rideId = event.params.rideId;
-    const driverName = String(offer.driverName || "كابتن");
+    const driverName = String(offer.driverName || "كابتن").slice(0, 80);
     const price = Number(offer.offerPrice || 0);
-    const priceText = price > 0 ? `${Math.round(price)} EGP` : "EGP";
-    const etaMinutes = Number(offer.etaMinutes || 3);
+    const priceText = price > 0 && price <= 10000 ? `${Math.round(price)} EGP` : "EGP";
+    const etaMinutes = Math.min(180, Math.max(1, Math.round(Number(offer.etaMinutes || 3))));
 
     await sendPushToUsers([offer.riderId], {
       title: `عرض جديد من ${driverName}`,
@@ -207,7 +209,7 @@ exports.onRideStatusUpdated = onDocumentUpdated(
 
     const rideId = event.params.rideId;
     const status = String(after.status || "").toUpperCase();
-    const driverName = String(after.driverName || "الكابتن");
+    const driverName = String(after.driverName || "الكابتن").slice(0, 80);
 
     if (status === "MATCHED" && after.riderId) {
       await sendPushToUsers([after.riderId], {
@@ -222,9 +224,10 @@ exports.onRideStatusUpdated = onDocumentUpdated(
         data: { type: "RIDE_STATUS", rideId, status },
       });
     } else if (status === "IN_PROGRESS" && after.riderId) {
+      const safeDropoff = String(after.dropoffName || "وجهتك").slice(0, 100);
       await sendPushToUsers([after.riderId], {
         title: "بدأت رحلتك الآن",
-        body: `أتمنى لك رحلة آمنة إلى ${after.dropoffName || "وجهتك"}.`,
+        body: `أتمنى لك رحلة آمنة إلى ${safeDropoff}.`,
         data: { type: "RIDE_STATUS", rideId, status },
       });
     } else if (status === "COMPLETED") {
@@ -238,9 +241,10 @@ exports.onRideStatusUpdated = onDocumentUpdated(
       const cancelledById = String(after.cancelledById || "");
       const targetUid = cancelledById === after.riderId ? after.driverId : after.riderId;
       if (targetUid) {
+        const safeReason = after.cancelReason ? String(after.cancelReason).slice(0, 200) : "";
         await sendPushToUsers([targetUid], {
           title: "تم إلغاء الرحلة",
-          body: after.cancelReason ? `السبب: ${after.cancelReason}` : "تم إلغاء الرحلة من الطرف الآخر.",
+          body: safeReason ? `السبب: ${safeReason}` : "تم إلغاء الرحلة من الطرف الآخر.",
           data: { type: "RIDE_STATUS", rideId, status },
         });
       }
@@ -265,7 +269,7 @@ exports.onChatMessageCreated = onDocumentCreated(
     const recipientId = msg.senderId === msg.riderId ? msg.driverId : msg.riderId;
     if (!recipientId) return;
 
-    const senderName = String(msg.senderName || "Cargo");
+    const senderName = String(msg.senderName || "Cargo").slice(0, 80);
     const body = String(msg.text).slice(0, 240);
 
     await sendPushToUsers([recipientId], {
@@ -296,11 +300,11 @@ exports.onAdminNotificationCreated = onDocumentCreated(
 
     const notifId = event.params.notifId;
     const targetUserId = String(notif.targetUserId || "ALL").trim();
-    const title = String(notif.title);
-    const body = String(notif.body);
+    const title = String(notif.title).slice(0, 80);
+    const body = String(notif.body).slice(0, 300);
 
     if (targetUserId === "ALL" || targetUserId.length === 0) {
-      const usersSnap = await db.collection("users").select("fcmToken").get();
+      const usersSnap = await db.collection("users").select("fcmToken").limit(2000).get();
       const targets = [];
       usersSnap.forEach((doc) => {
         const token = (doc.get("fcmToken") || "").trim();

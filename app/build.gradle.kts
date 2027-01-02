@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.embergo.qwkzmp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 20
-    versionName = "1.5"
+    versionCode = 24
+    versionName = "1.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

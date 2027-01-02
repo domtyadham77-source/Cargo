@@ -20,6 +20,27 @@ function pastDate(msAgo = 2000) {
   return new Date(Date.now() - msAgo);
 }
 
+async function seedVerifiedCaptain(uid = DRIVER_UID, overrides = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(uid).set({
+      userId: uid,
+      displayName: "Bob Driver",
+      preferredRole: "DRIVER",
+      verificationStatus: "VERIFIED",
+      accountDisabled: false,
+      bannedUntilMillis: 0,
+      subscriptionExempt: true,
+      subscriptionActiveUntilMillis: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      ratingAvg: 4.9,
+      ratingCount: 10,
+      totalTrips: 20,
+      createdAt: pastDate(10000),
+      updatedAt: pastDate(5000),
+      ...overrides,
+    });
+  });
+}
+
 function baseRidePayload(riderId = RIDER_UID) {
   const ts = pastDate(5000);
   return {
@@ -172,6 +193,7 @@ test("Active driver beacons follow geohash query alignment and ownership", async
   const bobDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
   const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
   const eveDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  await seedVerifiedCaptain(DRIVER_UID);
 
   await assertSucceeds(
     bobDb.collection("active_drivers").doc(DRIVER_UID).set({
@@ -213,6 +235,7 @@ test("Full ride lifecycle: OPEN -> OFFER -> MATCHED -> ARRIVED -> IN_PROGRESS ->
   const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
   const bobDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
   const eveDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  await seedVerifiedCaptain(DRIVER_UID);
 
   // 1. Rider creates OPEN ride
   await assertSucceeds(aliceDb.collection("rides").doc("ride_1").set(baseRidePayload()));
@@ -484,6 +507,8 @@ test("First captain atomic accept prevents double-assignment; riderIsComing and 
   const aliceDb = testEnv.authenticatedContext(RIDER_UID).firestore();
   const bobDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
   const eveDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  await seedVerifiedCaptain(DRIVER_UID);
+  await seedVerifiedCaptain(STRANGER_UID);
 
   const ride = { ...baseRidePayload(), vehicleType: "MOTORCYCLE" };
   await assertSucceeds(aliceDb.collection("rides").doc("ride_atomic").set(ride));
@@ -856,9 +881,9 @@ test("Wallet/vehicle photo, paymentMethod, offer timer & re-bid, and cancel reas
       vehiclePlate: "ABC 1234",
       walletNumber: "01012345678",
       vehiclePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
-      ratingAvg: 4.8,
-      ratingCount: 10,
-      totalTrips: 25,
+      ratingAvg: 5.0,
+      ratingCount: 0,
+      totalTrips: 0,
       cancellationCount: 0,
       verificationStatus: "PENDING_REVIEW",
       docsUploadedCount: 5,
@@ -871,6 +896,14 @@ test("Wallet/vehicle photo, paymentMethod, offer timer & re-bid, and cancel reas
       updatedAt: pastDate(100),
     })
   );
+
+  // Admin verifies Captain Karim and grants active subscription so backend allows bidding
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(DRIVER_UID).update({
+      verificationStatus: "VERIFIED",
+      subscriptionActiveUntilMillis: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    });
+  });
 
   // Ride with INSTAPAY paymentMethod succeeds
   const rideId = "ride_new_features";
@@ -1359,6 +1392,7 @@ test("Round trip rides enforce optional fields, outbound start, immutable roundT
   const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
   const driverDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
   const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  await seedVerifiedCaptain(DRIVER_UID);
   const rideId = "ride_round_trip_1";
 
   // Creating a round trip starting on RETURN leg must fail
@@ -1476,6 +1510,238 @@ test("Round trip rides enforce optional fields, outbound start, immutable roundT
     })
   );
 });
+
+test("Security audit: backend enforces captain verification, bans, rating/trip integrity, offer binding, and offline privacy", async () => {
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const unverifiedDb = testEnv.authenticatedContext("unverified_cap").firestore();
+  const bannedDb = testEnv.authenticatedContext("banned_user").firestore();
+  const expiredSubDb = testEnv.authenticatedContext("expired_sub_cap").firestore();
+  const verifiedDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  // Seed user states
+  await seedVerifiedCaptain(DRIVER_UID, { ratingAvg: 4.8, ratingCount: 10, totalTrips: 20 });
+  await seedVerifiedCaptain("unverified_cap", { verificationStatus: "PENDING_REVIEW" });
+  await seedVerifiedCaptain("banned_user", { bannedUntilMillis: Date.now() + 60 * 60 * 1000 });
+  await seedVerifiedCaptain("expired_sub_cap", {
+    subscriptionExempt: false,
+    subscriptionActiveUntilMillis: Date.now() - 1000,
+  });
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("config").doc("pricing").set({
+      baseFare: 15,
+      perKmRate: 7,
+      perMinRate: 1,
+      minFare: 25,
+      surgeMultiplier: 1,
+      currencyLabel: "EGP",
+      enforceSubscription: true,
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  // 1. Pre-seeded inflated ratingCount / totalTrips on create is DENIED
+  await assertFails(
+    strangerDb.collection("users").doc(STRANGER_UID).set({
+      userId: STRANGER_UID,
+      displayName: "Fake Pro",
+      preferredRole: "DRIVER",
+      ratingAvg: 5.0,
+      ratingCount: 99,
+      totalTrips: 500,
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // 2. Owner cannot self-inflate ratingAvg, ratingCount, or jump totalTrips by +100
+  await assertFails(
+    verifiedDb.collection("users").doc(DRIVER_UID).update({
+      ratingAvg: 5.0,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertFails(
+    verifiedDb.collection("users").doc(DRIVER_UID).update({
+      ratingCount: 999,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertFails(
+    verifiedDb.collection("users").doc(DRIVER_UID).update({
+      totalTrips: 120,
+      updatedAt: pastDate(50),
+    })
+  );
+  // Owner CAN increment totalTrips monotonically by +1
+  await assertSucceeds(
+    verifiedDb.collection("users").doc(DRIVER_UID).update({
+      totalTrips: 21,
+      updatedAt: pastDate(40),
+    })
+  );
+
+  // 3. Stranger cannot slam target rating outside mathematical 1..5 star step bound
+  await assertFails(
+    strangerDb.collection("users").doc(DRIVER_UID).update({
+      ratingAvg: 1.0,
+      ratingCount: 11,
+      updatedAt: pastDate(30),
+    })
+  );
+  // Valid 1-star mathematical update ((4.8 * 10 + 1) / 11 = 4.45) succeeds
+  await assertSucceeds(
+    strangerDb.collection("users").doc(DRIVER_UID).update({
+      ratingAvg: 4.45,
+      ratingCount: 11,
+      updatedAt: pastDate(20),
+    })
+  );
+
+  // 4. Unverified, banned, and expired-subscription captains CANNOT go online
+  const beaconPayload = (uid) => ({
+    driverId: uid,
+    online: true,
+    geohash6: "stq7tg",
+    lat: 30.1656,
+    lng: 31.5511,
+    bearing: 90,
+    driverName: "Test Cap",
+    vehicleSummary: "Sedan",
+    ratingAvg: 4.9,
+    updatedAt: pastDate(100),
+  });
+  await assertFails(unverifiedDb.collection("active_drivers").doc("unverified_cap").set(beaconPayload("unverified_cap")));
+  await assertFails(bannedDb.collection("active_drivers").doc("banned_user").set(beaconPayload("banned_user")));
+  await assertFails(expiredSubDb.collection("active_drivers").doc("expired_sub_cap").set(beaconPayload("expired_sub_cap")));
+
+  // 5. Offline driver's beacon cannot be fetched by another user
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("active_drivers").doc(DRIVER_UID).set({
+      ...beaconPayload(DRIVER_UID),
+      online: false,
+    });
+  });
+  await assertFails(riderDb.collection("active_drivers").doc(DRIVER_UID).get());
+  await assertSucceeds(verifiedDb.collection("active_drivers").doc(DRIVER_UID).get());
+
+  // 6. Banned user CANNOT create rides; unverified/expired captain CANNOT post offers
+  await assertFails(bannedDb.collection("rides").doc("ride_banned").set(baseRidePayload("banned_user")));
+  await assertSucceeds(riderDb.collection("rides").doc("ride_sec_1").set(baseRidePayload(RIDER_UID)));
+  await assertFails(
+    unverifiedDb.collection("rides").doc("ride_sec_1").collection("offers").doc("off_unv").set(
+      baseOfferPayload("ride_sec_1", RIDER_UID, "unverified_cap")
+    )
+  );
+  await assertFails(
+    expiredSubDb.collection("rides").doc("ride_sec_1").collection("offers").doc("off_exp").set(
+      baseOfferPayload("ride_sec_1", RIDER_UID, "expired_sub_cap")
+    )
+  );
+
+  // 7. Rider CANNOT forge acceptedOfferId or agreedFare when accepting an offer
+  await assertSucceeds(
+    verifiedDb.collection("rides").doc("ride_sec_1").collection("offers").doc("offer_real").set({
+      ...baseOfferPayload("ride_sec_1", RIDER_UID, DRIVER_UID),
+      offerPrice: 55.0,
+    })
+  );
+  await assertFails(
+    riderDb.collection("rides").doc("ride_sec_1").update({
+      status: "MATCHED",
+      driverId: DRIVER_UID,
+      driverName: "Bob Driver",
+      vehicleSummary: "Black Toyota Camry",
+      vehiclePlate: "EMB-408",
+      acceptedOfferId: "offer_real",
+      agreedFare: 5.0, // forged lower price!
+      driverLat: 30.1656,
+      driverLng: 31.5511,
+      driverBearing: 45,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertFails(
+    riderDb.collection("rides").doc("ride_sec_1").update({
+      status: "MATCHED",
+      driverId: DRIVER_UID,
+      driverName: "Bob Driver",
+      vehicleSummary: "Black Toyota Camry",
+      vehiclePlate: "EMB-408",
+      acceptedOfferId: "nonexistent_offer",
+      agreedFare: 55.0,
+      driverLat: 30.1656,
+      driverLng: 31.5511,
+      driverBearing: 45,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertSucceeds(
+    riderDb.collection("rides").doc("ride_sec_1").update({
+      status: "MATCHED",
+      driverId: DRIVER_UID,
+      driverName: "Bob Driver",
+      vehicleSummary: "Black Toyota Camry",
+      vehiclePlate: "EMB-408",
+      acceptedOfferId: "offer_real",
+      agreedFare: 55.0,
+      driverLat: 30.1656,
+      driverLng: 31.5511,
+      driverBearing: 45,
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // 8. Completed ride rating targetUserId MUST match counterparty
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("rides").doc("ride_sec_1").update({ status: "COMPLETED" });
+  });
+  await assertFails(
+    riderDb.collection("rides").doc("ride_sec_1").collection("ratings").doc(RIDER_UID).set({
+      rideId: "ride_sec_1",
+      raterId: RIDER_UID,
+      targetUserId: STRANGER_UID, // wrong target!
+      stars: 1,
+      createdAt: pastDate(20),
+    })
+  );
+  await assertSucceeds(
+    riderDb.collection("rides").doc("ride_sec_1").collection("ratings").doc(RIDER_UID).set({
+      rideId: "ride_sec_1",
+      raterId: RIDER_UID,
+      targetUserId: DRIVER_UID,
+      stars: 5,
+      createdAt: pastDate(20),
+    })
+  );
+
+  // 9. Recovery code redemption rejects spoofed far-past/far-future timestamps
+  const secCode = "SEC23456789ABCD";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("recovery_codes").doc(secCode).set({
+      code: secCode,
+      targetContact: "01012345678",
+      expiresAtMillis: Date.now() + 30 * 60 * 1000,
+      used: false,
+      usedAtMillis: 0,
+      createdAt: pastDate(100),
+    });
+  });
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(
+    anonDb.collection("recovery_codes").doc(secCode).update({
+      used: true,
+      usedAtMillis: 12345, // spoofed historical timestamp
+    })
+  );
+  await assertSucceeds(
+    anonDb.collection("recovery_codes").doc(secCode).update({
+      used: true,
+      usedAtMillis: Date.now(),
+    })
+  );
+});
+
 
 
 

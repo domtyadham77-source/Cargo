@@ -392,8 +392,8 @@ data class PasswordResetRequest(
 @Keep
 @IgnoreExtraProperties
 data class AppReleaseConfig(
-    val latestVersionCode: Long = 20L,
-    val latestVersionName: String = "1.5",
+    val latestVersionCode: Long = 24L,
+    val latestVersionName: String = "1.6",
     val minSupportedVersionCode: Long = 1L,
     val updateUrl: String = "",
     val releaseNotes: String = "",

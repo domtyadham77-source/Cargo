@@ -14,13 +14,17 @@ export function SetupBanner({ lang, onToggleLang }: SetupBannerProps) {
       <div className="auth-card stack" style={{ gap: 16 }}>
         <div className="row-between">
           <div className="row">
-            <img
-              src="/icons/icon-192.png"
-              alt="Cargo"
-              width={40}
-              height={40}
-              style={{ borderRadius: 12 }}
-            />
+            <picture>
+              <source srcSet="/icons/icon-192.webp" type="image/webp" />
+              <img
+                src="/icons/icon-192.png"
+                alt="Cargo"
+                width={40}
+                height={40}
+                decoding="async"
+                style={{ borderRadius: 12 }}
+              />
+            </picture>
             <div>
               <div style={{ fontWeight: 800, fontSize: 18 }}>Cargo Web / PWA</div>
               <div className="small muted">

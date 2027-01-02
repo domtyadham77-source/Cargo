@@ -408,6 +408,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
             db.collection(path)
                 .whereEqualTo("online", true)
                 .whereIn("geohash6", cells)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ActiveDriver::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -463,6 +464,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection(path)
                 .whereEqualTo("riderId", uid)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -481,6 +483,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection(path)
                 .whereEqualTo("driverId", uid)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -498,6 +501,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
             db.collection(path)
                 .whereEqualTo("status", RideStatus.OPEN.name)
                 .whereIn("pickupGeohash", cells)
+                .limit(40)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -805,9 +809,11 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val query = if (uid == riderId) {
             db.collection("rides").document(rideId).collection("offers")
                 .whereEqualTo("riderId", riderId)
+                .limit(30)
         } else {
             db.collection("rides").document(rideId).collection("offers")
                 .whereEqualTo("driverId", uid)
+                .limit(10)
         }
         emitAll(
             query.snapshots()
@@ -1012,9 +1018,11 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val query = if (uid == ride.riderId) {
             db.collection("rides").document(ride.id).collection("messages")
                 .whereEqualTo("riderId", ride.riderId)
+                .limit(100)
         } else {
             db.collection("rides").document(ride.id).collection("messages")
                 .whereEqualTo("driverId", ride.driverId)
+                .limit(100)
         }
         emitAll(
             query.snapshots()
@@ -1274,6 +1282,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "app_reviews"
         emitAll(
             db.collection(path)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AppReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1294,6 +1303,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection(path)
                 .whereIn("targetUserId", listOf("ALL", uid))
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AdminNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1339,6 +1349,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "admin_notifications"
         emitAll(
             db.collection(path)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AdminNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1454,6 +1465,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "users"
         emitAll(
             db.collection("users")
+                .limit(200)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1475,6 +1487,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "rides"
         emitAll(
             db.collection("rides")
+                .limit(150)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1604,6 +1617,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "recovery_codes"
         emitAll(
             db.collection(path)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(RecoveryCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1768,6 +1782,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "password_reset_requests"
         emitAll(
             db.collection(path)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(PasswordResetRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1836,6 +1851,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         if (uid.isBlank()) return@runCatching emptyList()
         db.collection("admin_notifications")
             .whereIn("targetUserId", listOf("ALL", uid))
+            .limit(30)
             .get()
             .await()
             .toObjects(AdminNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1846,6 +1862,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         if (uid.isBlank()) return@runCatching null
         db.collection("rides")
             .whereEqualTo("riderId", uid)
+            .limit(20)
             .get()
             .await()
             .toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1857,6 +1874,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         if (rideId.isBlank()) return@runCatching emptyList()
         val now = System.currentTimeMillis()
         db.collection("rides").document(rideId).collection("offers")
+            .limit(30)
             .get()
             .await()
             .toObjects(RideOffer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1870,6 +1888,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         if (uid.isBlank()) return@runCatching null
         db.collection("rides")
             .whereEqualTo("driverId", uid)
+            .limit(20)
             .get()
             .await()
             .toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1880,6 +1899,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
     suspend fun fetchOpenRidesOnce(): List<Ride> = runCatching {
         db.collection("rides")
             .whereEqualTo("status", RideStatus.OPEN.name)
+            .limit(40)
             .get()
             .await()
             .toObjects(Ride::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

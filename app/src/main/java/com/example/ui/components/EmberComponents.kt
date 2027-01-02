@@ -53,12 +53,21 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
+import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.data.CaptainDocsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.PaymentMethod
 import com.example.data.VehicleType
 import com.example.ui.theme.AzureBlueContainer
@@ -209,8 +218,21 @@ fun AvatarBadge(
         contentAlignment = Alignment.Center
     ) {
         if (!photoUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            val sizePx = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(1) }
+            val imageRequest = remember(photoUrl, sizePx) {
+                ImageRequest.Builder(context)
+                    .data(photoUrl)
+                    .size(sizePx)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
+                    .crossfade(true)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
             AsyncImage(
-                model = photoUrl,
+                model = imageRequest,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -310,6 +332,8 @@ fun RouteSummaryBlock(
     }
 }
 
+private val vehicleThumbCache = object : LruCache<String, Bitmap>(24) {}
+
 @Composable
 fun VehiclePhotoThumb(
     vehiclePhotoData: String?,
@@ -318,8 +342,32 @@ fun VehiclePhotoThumb(
     height: Dp = 52.dp,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(vehiclePhotoData) {
-        CaptainDocsStore.decodeDataUriBitmap(vehiclePhotoData)
+    // Lazy async decode off the UI thread only when this composable enters composition,
+    // backed by a small bounded LRU cache to prevent redundant decoding on scroll.
+    val cacheKey = remember(vehiclePhotoData) {
+        if (vehiclePhotoData.isNullOrBlank()) null
+        else "${vehiclePhotoData.length}:${vehiclePhotoData.hashCode()}"
+    }
+    val bitmap by produceState<Bitmap?>(
+        initialValue = cacheKey?.let { vehicleThumbCache.get(it) },
+        key1 = cacheKey
+    ) {
+        if (cacheKey == null || vehiclePhotoData.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        val cached = vehicleThumbCache.get(cacheKey)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.Default) {
+            CaptainDocsStore.decodeDataUriBitmap(vehiclePhotoData)
+        }
+        if (decoded != null) {
+            vehicleThumbCache.put(cacheKey, decoded)
+        }
+        value = decoded
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -327,9 +375,10 @@ fun VehiclePhotoThumb(
         border = BorderStroke(1.dp, CoalBorder),
         modifier = modifier.size(width = width, height = height)
     ) {
-        if (bitmap != null) {
+        val ready = bitmap
+        if (ready != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = ready.asImageBitmap(),
                 contentDescription = if (vehicleType == VehicleType.MOTORCYCLE) "Motorcycle photo" else "Vehicle photo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(width = width, height = height)

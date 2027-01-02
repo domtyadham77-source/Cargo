@@ -132,13 +132,17 @@ export function AuthScreen({ lang, onToggleLang, onNotify }: AuthScreenProps) {
       <div className="auth-card stack" style={{ gap: 16 }}>
         <div className="row-between">
           <div className="row">
-            <img
-              src="/icons/icon-192.png"
-              alt="Cargo"
-              width={48}
-              height={48}
-              style={{ borderRadius: 14, border: '1px solid var(--border)' }}
-            />
+            <picture>
+              <source srcSet="/icons/icon-192.webp" type="image/webp" />
+              <img
+                src="/icons/icon-192.png"
+                alt="Cargo"
+                width={48}
+                height={48}
+                decoding="async"
+                style={{ borderRadius: 14, border: '1px solid var(--border)' }}
+              />
+            </picture>
             <div>
               <div style={{ fontWeight: 900, fontSize: 22 }}>Cargo</div>
               <div className="small muted">
