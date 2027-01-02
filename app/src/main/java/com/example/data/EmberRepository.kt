@@ -1907,7 +1907,7 @@ class EmberRepository(private val db: FirebaseFirestore) {
         val path = "config/release"
         val latestCode = config.latestVersionCode.coerceIn(1L, 100_000L)
         val minCode = config.minSupportedVersionCode.coerceIn(1L, latestCode)
-        val cleanName = config.latestVersionName.trim().take(24).ifBlank { "1.4" }
+        val cleanName = config.latestVersionName.trim().take(24).ifBlank { "1.5" }
         val cleanUrl = config.updateUrl.trim().take(400)
         if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
             return Result.failure(IllegalArgumentException("Update URL must start with https:// or be empty."))

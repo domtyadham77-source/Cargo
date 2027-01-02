@@ -1,5 +1,5 @@
 /* Cargo PWA Service Worker — Versioned Caching, Low-Data Tile Cache & Offline Fallback */
-const CACHE_VERSION = "cargo-pwa-v1.4.0";
+const CACHE_VERSION = "cargo-pwa-v1.5.0";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const TILE_CACHE = "cargo-pwa-tiles-v1";
 const MAX_TILE_CACHE_ENTRIES = 220;
