@@ -110,7 +110,9 @@ import kotlinx.coroutines.launch
 import com.example.ui.i18n.LanguageToggleButton
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
+import com.example.ui.theme.AzureBlue
 import com.example.ui.theme.AzureBlueContainer
 import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
@@ -238,11 +240,18 @@ fun TripsHistoryScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = "${"%.0f".format(ride.displayFare)}",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = EmberOrange
+                                    ) {
+                                        Text(
+                                            text = "${"%.0f".format(ride.displayFare)}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
                                     if (ride.statusEnum == RideStatus.COMPLETED || ride.statusEnum == RideStatus.CANCELLED) {
                                         IconButton(
                                             onClick = { pendingDelete = ride to role },
@@ -557,10 +566,16 @@ fun AccountScreen(
         // Linked Dual Accounts & Role Switcher Card
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = CoalCard,
-            border = BorderStroke(1.dp, CoalBorder),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, AzureBlue.copy(alpha = 0.55f)),
             modifier = Modifier
                 .fillMaxWidth()
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFF1E3A8A), Color(0xFF1E1E24))
+                    ),
+                    shape = RoundedCornerShape(20.dp)
+                )
                 .testTag("linked_dual_accounts_card")
         ) {
             Column(

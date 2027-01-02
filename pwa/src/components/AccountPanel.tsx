@@ -140,22 +140,43 @@ export function AccountPanel({
         </div>
 
         {(canSwitchDualAccounts(profile) || isAdmin) && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => onSwitchRole(role === 'RIDER' ? 'DRIVER' : 'RIDER')}
+          <div
+            className="stack"
+            style={{
+              gap: 8,
+              padding: 16,
+              borderRadius: 18,
+              background: 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #1e3a8a 100%)',
+              border: '1px solid rgba(96, 165, 250, 0.35)',
+            }}
           >
-            <CarFront size={16} />
-            <span>
+            <div style={{ fontWeight: 800, fontSize: 15, color: '#fff' }}>
               {role === 'RIDER'
                 ? isAr
-                  ? 'التبديل إلى حساب الكابتن'
-                  : 'Switch to Captain mode'
+                  ? 'انطلق واكسب مع Cargo'
+                  : 'Drive & Earn'
                 : isAr
-                  ? 'التبديل إلى حساب الراكب'
-                  : 'Switch to Rider mode'}
-            </span>
-          </button>
+                  ? 'العودة لوضع الراكب'
+                  : 'Ride with Cargo'}
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ width: '100%' }}
+              onClick={() => onSwitchRole(role === 'RIDER' ? 'DRIVER' : 'RIDER')}
+            >
+              <CarFront size={16} />
+              <span>
+                {role === 'RIDER'
+                  ? isAr
+                    ? 'التبديل إلى حساب الكابتن'
+                    : 'Switch to Captain mode'
+                  : isAr
+                    ? 'التبديل إلى حساب الراكب'
+                    : 'Switch to Rider mode'}
+              </span>
+            </button>
+          </div>
         )}
       </div>
 

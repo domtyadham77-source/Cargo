@@ -49,7 +49,7 @@ function addOverlayLayers(map: maplibregl.Map, routePoints: LatLng[]) {
       type: 'fill',
       source: 'cargo-geofence',
       paint: {
-        'fill-color': '#ff5a1f',
+        'fill-color': '#ff6b00',
         'fill-opacity': 0.04,
       },
     });
@@ -58,7 +58,7 @@ function addOverlayLayers(map: maplibregl.Map, routePoints: LatLng[]) {
       type: 'line',
       source: 'cargo-geofence',
       paint: {
-        'line-color': '#ff5a1f',
+        'line-color': '#ff6b00',
         'line-width': 2,
         'line-dasharray': [2, 2],
         'line-opacity': 0.65,
@@ -82,7 +82,7 @@ function addOverlayLayers(map: maplibregl.Map, routePoints: LatLng[]) {
       source: 'cargo-route',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ff5a1f',
+        'line-color': '#2563eb',
         'line-width': 5,
         'line-opacity': 0.92,
       },

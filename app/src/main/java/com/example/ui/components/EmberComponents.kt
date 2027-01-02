@@ -89,7 +89,7 @@ fun EmberPrimaryButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     containerColor: Color = EmberOrange,
-    contentColor: Color = CoalVoid,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
     testTag: String? = null,
     haptic: CargoHapticType = CargoHapticType.CONFIRM
 ) {
@@ -265,7 +265,7 @@ fun RouteSummaryBlock(
                 modifier = Modifier
                     .size(10.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.tertiary)
+                    .background(EmberOrange)
             )
             Spacer(Modifier.width(10.dp))
             Text(
@@ -282,14 +282,14 @@ fun RouteSummaryBlock(
                 .padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
                 .width(2.dp)
                 .height(14.dp)
-                .background(CoalBorder)
+                .background(AzureBlueGlow.copy(alpha = 0.5f))
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
                     .size(10.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(EmberOrange)
+                    .background(MaterialTheme.colorScheme.secondary)
             )
             Spacer(Modifier.width(10.dp))
             Text(

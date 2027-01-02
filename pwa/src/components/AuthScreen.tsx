@@ -294,14 +294,14 @@ export function AuthScreen({ lang, onToggleLang, onNotify }: AuthScreenProps) {
               onClick={handleGoogleSignIn}
               disabled={busy}
             >
-              <ShieldCheck size={18} color="#22c55e" />
+              <ShieldCheck size={18} color="var(--green)" />
               <span>{isAr ? 'المتابعة بحساب Google' : 'Continue with Google'}</span>
             </button>
 
             <button
               type="button"
-              className="small muted"
-              style={{ textAlign: 'center', minHeight: 36 }}
+              className="small"
+              style={{ textAlign: 'center', minHeight: 36, color: 'var(--azure-glow)', fontWeight: 600 }}
               onClick={() => {
                 setMode('reset');
                 setError('');

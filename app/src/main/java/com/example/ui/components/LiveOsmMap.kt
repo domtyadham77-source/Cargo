@@ -263,13 +263,13 @@ fun LiveOsmMap(
 
     val bitmaps = remember(context) {
         MapMarkerBitmaps(
-            userPin = createCirclePinBitmap(context, 0xFFFF5A1F.toInt(), 0x44FF5A1F, 28),
+            userPin = createCirclePinBitmap(context, 0xFFFF6B00.toInt(), 0x44FF6B00, 28),
             pickupPin = createPickupBadgeBitmap(context),
             dropoffPin = createFlagBadgeBitmap(context),
-            radarPin = createCirclePinBitmap(context, 0xFFFF7A4A.toInt(), 0x55FF5A1F, 26),
-            nearbyCar = createCarBitmap(context, 0xFF22C55E.toInt()),
+            radarPin = createCirclePinBitmap(context, 0xFFFF8A33.toInt(), 0x55FF6B00, 26),
+            nearbyCar = createCarBitmap(context, 0xFFFF6B00.toInt()),
             activeDriverArrow = createDriverArrowBitmap(context),
-            landmarkHub = createLandmarkPinBitmap(context, 0xFF3B82F6.toInt(), "★"),
+            landmarkHub = createLandmarkPinBitmap(context, 0xFF2563EB.toInt(), "★"),
             landmarkEdu = createLandmarkPinBitmap(context, 0xFFA855F7.toInt(), "U"),
             landmarkMall = createLandmarkPinBitmap(context, 0xFFF59E0B.toInt(), "M"),
             landmarkHealth = createLandmarkPinBitmap(context, 0xFF10B981.toInt(), "+")
@@ -815,13 +815,13 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
     style.addSource(GeoJsonSource(MapLayerIds.SERVICE_ZONE_SOURCE))
     style.addLayer(
         FillLayer(MapLayerIds.SERVICE_ZONE_FILL, MapLayerIds.SERVICE_ZONE_SOURCE).withProperties(
-            PropertyFactory.fillColor(android.graphics.Color.parseColor("#FF5A1F")),
+            PropertyFactory.fillColor(android.graphics.Color.parseColor("#FF6B00")),
             PropertyFactory.fillOpacity(0.05f)
         )
     )
     style.addLayer(
         LineLayer(MapLayerIds.SERVICE_ZONE_LINE, MapLayerIds.SERVICE_ZONE_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF5A1F")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF6B00")),
             PropertyFactory.lineWidth(2.4f),
             PropertyFactory.lineOpacity(0.78f),
             PropertyFactory.lineDasharray(arrayOf(4.0f, 2.5f))
@@ -832,11 +832,11 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
     style.addSource(GeoJsonSource(MapLayerIds.HEX_GRID_SOURCE))
     style.addLayer(
         FillLayer(MapLayerIds.HEX_GRID_FILL, MapLayerIds.HEX_GRID_SOURCE).withProperties(
-            PropertyFactory.fillColor(android.graphics.Color.parseColor("#FF5A1F")),
+            PropertyFactory.fillColor(android.graphics.Color.parseColor("#FF6B00")),
             PropertyFactory.fillOpacity(
                 Expression.switchCase(
                     Expression.toBool(Expression.get("isCenter")),
-                    Expression.literal(0.06f),
+                    Expression.literal(0.07f),
                     Expression.literal(0.02f)
                 )
             )
@@ -844,7 +844,7 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
     )
     style.addLayer(
         LineLayer(MapLayerIds.HEX_GRID_LINE, MapLayerIds.HEX_GRID_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF5A1F")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF6B00")),
             PropertyFactory.lineWidth(
                 Expression.switchCase(
                     Expression.toBool(Expression.get("isCenter")),
@@ -860,20 +860,20 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
     style.addSource(GeoJsonSource(MapLayerIds.ALT_ROUTE_SOURCE))
     style.addLayer(
         LineLayer(MapLayerIds.ALT_ROUTE_LINE, MapLayerIds.ALT_ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#94A3B8")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#9CA3AF")),
             PropertyFactory.lineWidth(4.0f),
-            PropertyFactory.lineOpacity(0.55f),
+            PropertyFactory.lineOpacity(0.5f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
             PropertyFactory.lineDasharray(arrayOf(2.5f, 1.8f))
         )
     )
 
-    // 4. Main Route (Ember Glow Halo + Crisp Core)
+    // 4. Main Route (Electric Blue Halo + Crisp Core)
     style.addSource(GeoJsonSource(MapLayerIds.MAIN_ROUTE_SOURCE))
     style.addLayer(
         LineLayer(MapLayerIds.MAIN_ROUTE_HALO, MapLayerIds.MAIN_ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF5A1F")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#2563EB")),
             PropertyFactory.lineWidth(12f),
             PropertyFactory.lineOpacity(0.32f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -882,7 +882,7 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
     )
     style.addLayer(
         LineLayer(MapLayerIds.MAIN_ROUTE_CORE, MapLayerIds.MAIN_ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#FF5A1F")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#2563EB")),
             PropertyFactory.lineWidth(5.5f),
             PropertyFactory.lineOpacity(0.96f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -890,11 +890,11 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
         )
     )
 
-    // 5. Captain Approach Route (Signal Green)
+    // 5. Captain Approach Route (Success Emerald)
     style.addSource(GeoJsonSource(MapLayerIds.APPROACH_ROUTE_SOURCE))
     style.addLayer(
         LineLayer(MapLayerIds.APPROACH_ROUTE_HALO, MapLayerIds.APPROACH_ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#22C55E")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#10B981")),
             PropertyFactory.lineWidth(10f),
             PropertyFactory.lineOpacity(0.28f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -903,7 +903,7 @@ private fun installCargoStyleLayers(style: Style, bitmaps: MapMarkerBitmaps, use
     )
     style.addLayer(
         LineLayer(MapLayerIds.APPROACH_ROUTE_CORE, MapLayerIds.APPROACH_ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(android.graphics.Color.parseColor("#22C55E")),
+            PropertyFactory.lineColor(android.graphics.Color.parseColor("#10B981")),
             PropertyFactory.lineWidth(5f),
             PropertyFactory.lineOpacity(0.96f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -1236,17 +1236,17 @@ private fun createPickupBadgeBitmap(context: Context): Bitmap {
     val canvas = AndroidCanvas(bmp)
     val c = px / 2f
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = 0x4422C55E
+    paint.color = 0x44FF6B00
     canvas.drawCircle(c, c, px * 0.48f, paint)
     val r = px * 0.34f
-    paint.color = 0xFF1E2024.toInt()
+    paint.color = 0xFF1E1E24.toInt()
     canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = dpToPx(context, 2).toFloat()
-    paint.color = 0xFF22C55E.toInt()
+    paint.color = 0xFFFF6B00.toInt()
     canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
     paint.style = Paint.Style.FILL
-    paint.color = 0xFFECE8E1.toInt()
+    paint.color = 0xFFFFFFFF.toInt()
     canvas.drawCircle(c, c - px * 0.10f, px * 0.08f, paint)
     val shoulders = AndroidPath().apply {
         moveTo(c - px * 0.16f, c + px * 0.16f)
@@ -1263,17 +1263,17 @@ private fun createFlagBadgeBitmap(context: Context): Bitmap {
     val canvas = AndroidCanvas(bmp)
     val c = px / 2f
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = 0x44FF5A1F
+    paint.color = 0x442563EB
     canvas.drawCircle(c, c, px * 0.48f, paint)
     val r = px * 0.34f
-    paint.color = 0xFF1E2024.toInt()
+    paint.color = 0xFF1E1E24.toInt()
     canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = dpToPx(context, 2).toFloat()
-    paint.color = 0xFFFF5A1F.toInt()
+    paint.color = 0xFF2563EB.toInt()
     canvas.drawRoundRect(RectF(c - r, c - r, c + r, c + r), px * 0.16f, px * 0.16f, paint)
     paint.style = Paint.Style.FILL
-    paint.color = 0xFFFF7A4A.toInt()
+    paint.color = 0xFF60A5FA.toInt()
     canvas.drawRect(c - px * 0.12f, c - px * 0.17f, c - px * 0.07f, c + px * 0.18f, paint)
     val flag = AndroidPath().apply {
         moveTo(c - px * 0.07f, c - px * 0.17f)
@@ -1403,17 +1403,17 @@ private fun createCarBitmap(context: Context, color: Int): Bitmap {
     // Soft ground shadow
     paint.color = 0x55000000
     canvas.drawRoundRect(RectF(w * 0.08f, h * 0.06f, w * 0.92f, h * 0.96f), w * 0.36f, w * 0.36f, paint)
-    // Outer chassis body (clean ivory/bone top-down silhouette)
-    paint.color = 0xFFECE8E1.toInt()
+    // Outer chassis body (pure white top-down silhouette)
+    paint.color = 0xFFFFFFFF.toInt()
     canvas.drawRoundRect(RectF(w * 0.14f, h * 0.08f, w * 0.86f, h * 0.90f), w * 0.34f, w * 0.24f, paint)
     // Subtle dark body trim border
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = dpToPx(context, 1).toFloat().coerceAtLeast(1f)
-    paint.color = 0xFF23252B.toInt()
+    paint.color = 0xFF2A2A32.toInt()
     canvas.drawRoundRect(RectF(w * 0.14f, h * 0.08f, w * 0.86f, h * 0.90f), w * 0.34f, w * 0.24f, paint)
     paint.style = Paint.Style.FILL
     // Dark tinted front windshield
-    paint.color = 0xFF17181B.toInt()
+    paint.color = 0xFF121214.toInt()
     canvas.drawRoundRect(RectF(w * 0.23f, h * 0.22f, w * 0.77f, h * 0.38f), w * 0.16f, w * 0.12f, paint)
     // Rear glass
     canvas.drawRoundRect(RectF(w * 0.26f, h * 0.67f, w * 0.74f, h * 0.78f), w * 0.14f, w * 0.10f, paint)
@@ -1432,7 +1432,7 @@ private fun createDriverArrowBitmap(context: Context): Bitmap {
     val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
     val c = px / 2f
-    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x44FB923C }
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x44FF6B00 }
     canvas.drawCircle(c, c, px * 0.46f, haloPaint)
 
     val path = AndroidPath().apply {
@@ -1449,7 +1449,7 @@ private fun createDriverArrowBitmap(context: Context): Bitmap {
         strokeJoin = Paint.Join.ROUND
     }
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF5A1F.toInt()
+        color = 0xFFFF6B00.toInt()
         style = Paint.Style.FILL
     }
     canvas.drawPath(path, strokePaint)

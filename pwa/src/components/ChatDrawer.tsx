@@ -121,6 +121,8 @@ export function ChatDrawer({ ride, currentUid, currentName, lang, onClose }: Cha
                     padding: '9px 13px',
                     borderRadius: 14,
                     background: mine ? 'var(--accent)' : 'var(--elevated)',
+                    border: mine ? 'none' : '1px solid var(--border)',
+                    borderInlineStart: mine ? undefined : '3px solid var(--azure)',
                     color: mine ? '#fff' : 'var(--text)',
                     fontSize: 14,
                     opacity: isPending ? 0.72 : 1,

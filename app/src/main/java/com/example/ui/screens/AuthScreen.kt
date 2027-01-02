@@ -118,6 +118,8 @@ import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.pressBounce
+import com.example.ui.theme.AzureBlue
+import com.example.ui.theme.AzureBlueGlow
 import com.example.ui.theme.CoalBorder
 import com.example.ui.theme.CoalCard
 import com.example.ui.theme.CoalElevated
@@ -283,7 +285,7 @@ fun AuthScreen(
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0x6617181B), Color(0xCC17181B), CoalVoid)
+                        colors = listOf(Color(0x66121214), Color(0xCC121214), CoalVoid)
                     )
                 )
         )
@@ -605,7 +607,7 @@ fun AuthScreen(
                                 Text(
                                     text = if (appLanguage.isRtl) "نسيت كلمة المرور؟" else "Forgot Password?",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = EmberOrangeGlow,
+                                    color = AzureBlueGlow,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -1383,7 +1385,7 @@ private fun AuthSegmentButton(
     onClick: () -> Unit
 ) {
     val bg by animateColorAsState(if (selected) EmberOrange else Color.Transparent, label = "authTabBg")
-    val fg by animateColorAsState(if (selected) CoalVoid else TextSecondary, label = "authTabFg")
+    val fg by animateColorAsState(if (selected) Color.White else TextSecondary, label = "authTabFg")
     Box(
         modifier = modifier
             .pressBounce(pressedScale = 0.95f)
@@ -1473,12 +1475,12 @@ private fun EmberAuthField(
         shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = EmberOrange,
+            focusedBorderColor = AzureBlue,
             unfocusedBorderColor = CoalBorder,
             focusedContainerColor = CoalCard,
             unfocusedContainerColor = CoalCard,
-            focusedLabelColor = EmberOrangeGlow,
-            cursorColor = EmberOrange
+            focusedLabelColor = AzureBlueGlow,
+            cursorColor = AzureBlue
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -1522,12 +1524,12 @@ private fun EmberPasswordField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = EmberOrange,
+            focusedBorderColor = AzureBlue,
             unfocusedBorderColor = CoalBorder,
             focusedContainerColor = CoalCard,
             unfocusedContainerColor = CoalCard,
-            focusedLabelColor = EmberOrangeGlow,
-            cursorColor = EmberOrange
+            focusedLabelColor = AzureBlueGlow,
+            cursorColor = AzureBlue
         ),
         modifier = Modifier
             .fillMaxWidth()

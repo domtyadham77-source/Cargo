@@ -88,7 +88,16 @@ export function TripsPanel({ uid, role, currency, lang, onNotify }: TripsPanelPr
               <div className="row-between">
                 <span className={`pill ${pillTone}`}>{statusLabel(r.status, lang)}</span>
                 <div className="row" style={{ gap: 8 }}>
-                  <span style={{ fontWeight: 900, fontSize: 16 }}>
+                  <span
+                    style={{
+                      fontWeight: 800,
+                      fontSize: 15,
+                      background: 'var(--accent)',
+                      color: '#fff',
+                      padding: '4px 10px',
+                      borderRadius: 10,
+                    }}
+                  >
                     {displayFare(r)} {currency}
                   </span>
                   {canHide && (
@@ -107,11 +116,11 @@ export function TripsPanel({ uid, role, currency, lang, onNotify }: TripsPanelPr
 
               <div className="stack" style={{ gap: 6 }}>
                 <div className="row" style={{ fontSize: 14 }}>
-                  <MapPin size={15} color="#22c55e" />
+                  <MapPin size={15} color="var(--accent)" />
                   <span>{r.pickupName}</span>
                 </div>
                 <div className="row" style={{ fontSize: 14 }}>
-                  <MapPin size={15} color="#ff5a1f" />
+                  <MapPin size={15} color="var(--azure)" />
                   <span>{r.dropoffName}</span>
                 </div>
               </div>

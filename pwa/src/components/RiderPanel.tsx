@@ -352,7 +352,7 @@ export function RiderPanel({
                   setSearchQuery('');
                 }}
               >
-                <MapPin size={16} color="#22c55e" />
+                <MapPin size={16} color="var(--accent)" />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {pickup?.name ?? (isAr ? 'نقطة الركوب' : 'Pickup location')}
                 </span>
@@ -377,7 +377,7 @@ export function RiderPanel({
                   setSearchQuery('');
                 }}
               >
-                <MapPin size={16} color="#ff5a1f" />
+                <MapPin size={16} color="var(--azure)" />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {dropoff?.name ?? (isAr ? 'رايح فين؟' : 'Where to?')}
                 </span>
@@ -468,13 +468,19 @@ export function RiderPanel({
                   <div style={{ fontWeight: 900, fontSize: 24 }}>
                     {fare} <span style={{ fontSize: 13 }}>{pricing.currencyLabel}</span>
                   </div>
-                  <div className="small muted">
+                  <div className="small" style={{ color: 'var(--azure-glow)' }}>
                     {minF} – {maxF} {pricing.currencyLabel}
                   </div>
                 </div>
                 <button
                   type="button"
                   className="btn-icon"
+                  style={{
+                    background: 'var(--accent)',
+                    borderColor: 'var(--accent)',
+                    color: '#fff',
+                    borderRadius: '50%',
+                  }}
                   onClick={() => {
                     setFareDirty(true);
                     setFare((f) => Math.min(maxF, f + 5));
@@ -572,6 +578,12 @@ export function RiderPanel({
               <button
                 type="button"
                 className="btn-icon"
+                style={{
+                  background: 'var(--accent)',
+                  borderColor: 'var(--accent)',
+                  color: '#fff',
+                  borderRadius: '50%',
+                }}
                 onClick={() => {
                   haptics.selection();
                   setPendingFareEdit((p) =>
@@ -656,7 +668,7 @@ export function RiderPanel({
                 </div>
               </div>
               <span className="pill">
-                <Star size={13} color="#ffb020" fill="#ffb020" />
+                <Star size={13} color="var(--accent)" fill="var(--accent)" />
                 {activeRide.driverRatingAvg.toFixed(1)}
               </span>
             </div>
@@ -664,7 +676,7 @@ export function RiderPanel({
             <div className="row" style={{ gap: 8 }}>
               <button
                 type="button"
-                className="btn-secondary"
+                className="btn-primary"
                 style={{ flex: 1 }}
                 onClick={() => onOpenChat(activeRide)}
               >
@@ -673,7 +685,7 @@ export function RiderPanel({
               </button>
               {activeRide.driverPhone && (
                 <a
-                  className="btn-secondary"
+                  className="btn-accept"
                   href={`tel:${isSafeTelPhone(activeRide.driverPhone)}`}
                   style={{ flex: 1, textDecoration: 'none' }}
                 >
@@ -711,7 +723,21 @@ export function RiderPanel({
           )}
 
           {activeRide.status === 'COMPLETED' && !activeRide.riderRated && (
-            <div className="card stack" style={{ gap: 10, alignItems: 'center' }}>
+            <div className="card stack" style={{ gap: 10, alignItems: 'center', borderColor: 'rgba(255, 107, 0, 0.35)' }}>
+              <div
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: '50%',
+                  background: 'var(--accent)',
+                  color: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Check size={28} />
+              </div>
               <div style={{ fontWeight: 700 }}>
                 {isAr ? 'قيّم رحلتك مع الكابتن' : 'Rate your captain'}
               </div>
@@ -726,8 +752,8 @@ export function RiderPanel({
                   >
                     <Star
                       size={20}
-                      color="#ffb020"
-                      fill={s <= ratingStars ? '#ffb020' : 'none'}
+                      color="var(--accent)"
+                      fill={s <= ratingStars ? 'var(--accent)' : 'none'}
                     />
                   </button>
                 ))}
@@ -1016,7 +1042,7 @@ export function FloatingOffersOverlay({
                   </div>
                 </div>
                 <div style={{ textAlign: 'end' }}>
-                  <div style={{ fontWeight: 900, fontSize: 21, color: '#86efac' }}>
+                  <div style={{ fontWeight: 900, fontSize: 21, color: 'var(--text)' }}>
                     {offer.offerPrice} {currency}
                   </div>
                   <div className="small muted">
@@ -1027,7 +1053,7 @@ export function FloatingOffersOverlay({
 
               <div className="row-between small muted">
                 <span className="row" style={{ gap: 4 }}>
-                  <Star size={14} color="#ffb020" fill="#ffb020" />
+                  <Star size={14} color="var(--accent)" fill="var(--accent)" />
                   {offer.driverRating.toFixed(1)} ({offer.driverTripsCount}{' '}
                   {isAr ? 'رحلة' : 'trips'})
                 </span>
@@ -1045,7 +1071,7 @@ export function FloatingOffersOverlay({
                 </button>
                 <button
                   type="button"
-                  className="btn-success"
+                  className="btn-accept"
                   disabled={busyId === offer.id}
                   onClick={() => handleAccept(offer)}
                 >

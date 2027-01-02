@@ -631,7 +631,7 @@ private fun DocumentSlotCard(
                                 .padding(6.dp)
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xCC17181B)),
+                                .background(Color(0xCC121214)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

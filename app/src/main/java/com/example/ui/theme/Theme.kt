@@ -6,52 +6,55 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 private val EmberCoalColorScheme = darkColorScheme(
-    primary = EmberOrange,
-    onPrimary = CoalVoid,
+    primary = VibrantOrange,
+    onPrimary = PureWhite,
     primaryContainer = EmberOrangeContainer,
     onPrimaryContainer = EmberOrangeGlow,
-    secondary = AzureBlueGlow,
-    onSecondary = CoalVoid,
+    secondary = ElectricBlue,
+    onSecondary = PureWhite,
     secondaryContainer = AzureBlueContainer,
     onSecondaryContainer = AzureBlueGlow,
-    tertiary = SignalGreen,
-    onTertiary = CoalVoid,
+    tertiary = SuccessEmerald,
+    onTertiary = PureWhite,
     tertiaryContainer = SignalGreenContainer,
-    onTertiaryContainer = SignalGreen,
-    background = CoalVoid,
-    onBackground = TextPrimary,
+    onTertiaryContainer = SuccessEmerald,
+    background = CharcoalBlack,
+    onBackground = PureWhite,
     surface = CoalSurface,
-    onSurface = TextPrimary,
+    onSurface = PureWhite,
     surfaceVariant = CoalCard,
-    onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = CoalVoid,
+    onSurfaceVariant = CoolGray,
+    surfaceContainerLowest = CharcoalBlack,
     surfaceContainerLow = CoalSurface,
     surfaceContainer = CoalCard,
     surfaceContainerHigh = CoalElevated,
-    surfaceContainerHighest = CoalBorder,
+    surfaceContainerHighest = Color(0xFF33333D),
     outline = CoalBorder,
-    outlineVariant = Color(0xFF2B2E36),
+    outlineVariant = Color(0x14FFFFFF),
     error = SignalRed,
-    onError = Bone,
+    onError = PureWhite,
     errorContainer = SignalRedContainer,
     onErrorContainer = SignalRed
 )
 
 val EmberShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun CargoTheme(content: @Composable () -> Unit) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     MaterialTheme(
         colorScheme = EmberCoalColorScheme,
-        typography = EmberTypography,
+        typography = cargoTypography(isRtl = isRtl),
         shapes = EmberShapes,
         content = content
     )

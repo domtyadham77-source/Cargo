@@ -645,13 +645,17 @@ private fun RiderPlanContent(
                     Text(
                         text = diffCaption,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (diff >= 0) SignalGreen else SignalAmber
+                        color = when {
+                            diff >= 1.0 -> SignalGreen
+                            diff <= -1.0 -> SignalAmber
+                            else -> AzureBlueGlow
+                        }
                     )
                 }
 
                 Surface(
                     shape = CircleShape,
-                    color = if (atMax) CoalElevated.copy(alpha = 0.45f) else EmberOrangeContainer,
+                    color = if (atMax) CoalElevated.copy(alpha = 0.45f) else EmberOrange,
                     border = BorderStroke(1.dp, if (atMax) CoalBorder.copy(alpha = 0.45f) else EmberOrange),
                     enabled = !atMax,
                     onClick = { onAdjustFare(5.0) },
@@ -661,7 +665,7 @@ private fun RiderPlanContent(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = if (isAr) "زيادة السعر" else "Increase offer",
-                            tint = if (atMax) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else EmberOrangeGlow
+                            tint = if (atMax) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else Color.White
                         )
                     }
                 }
@@ -1704,7 +1708,7 @@ private fun RiderBiddingContent(
 
                     Surface(
                         shape = CircleShape,
-                        color = if (canIncrease) EmberOrangeContainer else CoalCard.copy(alpha = 0.45f),
+                        color = if (canIncrease) EmberOrange else CoalCard.copy(alpha = 0.45f),
                         border = BorderStroke(1.dp, if (canIncrease) EmberOrange else CoalBorder.copy(alpha = 0.35f)),
                         enabled = canIncrease,
                         onClick = {
@@ -1718,7 +1722,7 @@ private fun RiderBiddingContent(
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = if (isAr) "زيادة السعر" else "Increase fare",
-                                tint = if (canIncrease) EmberOrangeGlow else TextSecondary.copy(alpha = 0.4f)
+                                tint = if (canIncrease) Color.White else TextSecondary.copy(alpha = 0.4f)
                             )
                         }
                     }
@@ -2134,9 +2138,9 @@ private fun DriverOfferCard(
     val isExpired = hasExpiry && remainingMs <= 0L
 
     val vehicleLabel = if (isAr) offer.vehicleTypeEnum.labelAr else offer.vehicleTypeEnum.labelEn
-    val acceptFillColor = if (matchesBudget) SignalGreen else EmberOrange
-    val acceptTrackColor = if (matchesBudget) SignalGreen.copy(alpha = 0.28f) else EmberOrange.copy(alpha = 0.28f)
-    val acceptTextColor = if (matchesBudget) Color(0xFF0A240E) else Color.White
+    val acceptFillColor = AzureBlue
+    val acceptTrackColor = AzureBlue.copy(alpha = 0.28f)
+    val acceptTextColor = Color.White
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -2257,7 +2261,7 @@ private fun DriverOfferCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Icon(Icons.Rounded.Star, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Star, contentDescription = null, tint = EmberOrange, modifier = Modifier.size(14.dp))
                         Text(
                             text = buildString {
                                 append("%.2f".format(offer.driverRating))
@@ -2519,7 +2523,7 @@ private fun RiderActiveTripContent(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Icon(Icons.Rounded.Star, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = EmberOrange, modifier = Modifier.size(14.dp))
                                 Text(
                                     text = "%.1f".format(ride.driverRatingAvg),
                                     style = MaterialTheme.typography.labelSmall,
@@ -2599,8 +2603,8 @@ private fun RiderActiveTripContent(
                         if (ride.driverPhone.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = CoalCard,
-                                border = BorderStroke(1.dp, CoalBorder),
+                                color = AzureBlue,
+                                border = BorderStroke(1.dp, AzureBlue),
                                 onClick = {
                                     val dialUri = Uri.parse("tel:${ride.driverPhone.filter { it.isDigit() || it == '+' }}")
                                     runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, dialUri)) }
@@ -2615,9 +2619,9 @@ private fun RiderActiveTripContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Call, contentDescription = "Call", tint = SignalGreen, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Call, contentDescription = "Call", tint = Color.White, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text(if (isAr) "اتصال" else "Call", style = MaterialTheme.typography.labelMedium, color = SignalGreen, fontWeight = FontWeight.Bold)
+                                    Text(if (isAr) "اتصال" else "Call", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
                                 }
                             }
                             Surface(
@@ -2648,8 +2652,8 @@ private fun RiderActiveTripContent(
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = EmberOrangeContainer,
-                            border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.55f)),
+                            color = CoalElevated,
+                            border = BorderStroke(1.dp, CoalBorder),
                             onClick = {
                                 val lat = ride.driverLat ?: ride.pickupLat
                                 val lng = ride.driverLng ?: ride.pickupLng
@@ -2675,9 +2679,9 @@ private fun RiderActiveTripContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 8.dp)
                             ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share Trip", tint = EmberOrangeGlow, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Share, contentDescription = "Share Trip", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text(if (isAr) "مشاركة" else "Share", style = MaterialTheme.typography.labelMedium, color = EmberOrangeGlow, fontWeight = FontWeight.Bold)
+                                Text(if (isAr) "مشاركة" else "Share", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -2827,7 +2831,7 @@ private fun RiderCompletedContent(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = CoalCard,
-        border = BorderStroke(1.dp, SignalGreen.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -2835,12 +2839,20 @@ private fun RiderCompletedContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = "Trip completed",
-                tint = SignalGreen,
-                modifier = Modifier.size(44.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(EmberOrange),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Trip completed",
+                    tint = Color.White,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
             Text(
                 text = if (isAr) "وصلت بالسلامة!" else "You've arrived!",
                 style = MaterialTheme.typography.headlineMedium,
@@ -2872,7 +2884,7 @@ private fun RiderCompletedContent(
                         Icon(
                             imageVector = Icons.Rounded.Star,
                             contentDescription = "Rate $star stars",
-                            tint = if (star <= selectedStars) SignalAmber else CoalBorder,
+                            tint = if (star <= selectedStars) EmberOrange else CoalBorder,
                             modifier = Modifier.size(34.dp)
                         )
                     }
